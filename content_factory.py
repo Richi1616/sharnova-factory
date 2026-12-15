@@ -20,8 +20,7 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-MODEL_WRITER = "gemini-3.5-flash-lite"
-MODEL_EDITOR = "gemini-3.5-flash-lite"
+MODEL_NAME = "gemini-3.5-flash-lite"
 
 LOCAL_FACTS = {
     "Метафизика": [
@@ -59,7 +58,7 @@ SKILL_TRIPLE_HOOK = """
 
 async def ask_gemini(contents) -> str:
     resp = await asyncio.wait_for(
-        client.aio.models.generate_content(model=MODEL_WRITER, contents=contents),
+        client.aio.models.generate_content(model=MODEL_NAME, contents=contents),
         timeout=30.0
     )
     return resp.text
@@ -67,7 +66,7 @@ async def ask_gemini(contents) -> str:
 async def save_to_sheet(payload: dict) -> str:
     if GSHEET_URL.startswith("http"):
         try:
-            short_payload = {k: str(v)[:1500] for k, v in payload.items()}
+            short_payload = {k: str(v)[:600] for k, v in payload.items()}
             async with aiohttp.ClientSession() as session:
                 async with session.get(GSHEET_URL, params=short_payload, timeout=12) as resp:
                     data = await resp.json(content_type=None)
@@ -115,29 +114,37 @@ async def run_pipeline(message: types.Message, direction: str, topic: str, sourc
 
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
-    await message.answer("🏭 Контент-завод SHARNOVA готов!\n\nПросто отправьте голосовое сообщение или напишите идею обычным текстом.")
+    await message.answer("🏭 Контент-завод SHARNOVA готов!\n\nОтправьте голосовое сообщение или напишите идею обычным текстом.")
 
-@dp.message(F.voice)
+@dp.message(F.voice | F.audio)
 async def handle_voice(message: types.Message):
     if ADMIN_ID and message.from_user.id != ADMIN_ID:
         return
     wait_msg = await message.answer("🎙 Слушаю голосовое и определяю тему...")
     try:
+        file_obj = message.voice or message.audio
         buf = io.BytesIO()
-        await bot.download(message.voice, destination=buf)
-        audio_part = genai_types.Part.from_bytes(data=buf.getvalue(), mime_type="audio/ogg")
+        await bot.download(file_obj, destination=buf)
+        buf.seek(0)
+        audio_bytes = buf.read()
+
+        audio_part = genai_types.Part.from_bytes(data=audio_bytes, mime_type="audio/ogg")
         prompt = (
             "Прослушай голосовую идею для Reels. Определи направление (строго Метафизика или ИИ_Технологии) "
             "и сформулируй четкую тему ролика. Ответь СТРОГО в формате: Направление | Тема"
         )
         parsed = await ask_gemini([audio_part, prompt])
-        direction, topic = [x.strip() for x in parsed.split("|", 1)]
+        if "|" in parsed:
+            direction, topic = [x.strip() for x in parsed.split("|", 1)]
+        else:
+            direction, topic = "Метафизика", parsed.strip()
+
         if direction not in ("Метафизика", "ИИ_Технологии"):
             direction = "Метафизика"
         await wait_msg.delete()
         await run_pipeline(message, direction, topic, "Голос в TG")
     except Exception as e:
-        await wait_msg.edit_text(f"❌ Не удалось распознать голос: {str(e)[:300]}")
+        await wait_msg.edit_text(f"❌ Ошибка голоса: {type(e).__name__}: {str(e)[:300]}")
 
 @dp.message(F.text)
 async def handle_text(message: types.Message):
