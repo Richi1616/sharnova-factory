@@ -1,4 +1,4 @@
-import os
+Ты обычноimport os
 import tempfile
 import asyncio
 import logging
@@ -84,8 +84,26 @@ DIRECTOR_PROMPT = """
 Целевое действие: [кодовое слово + @sekret_bazi]
 """
 
+PRODUCTION_PROMPT = """
+ТЫ — ВИДЕОИНЖЕНЕР И ПРОДЮСЕР МОНТАЖА SHARNOVA.
+На основе утвержденного сценария ниже подготовь готовый производственный пакет для сборки ролика:
+
+1. 🎙 ТЕКСТ ДЛЯ ОЗВУЧКИ (TTS):
+Выпиши только живую речь диктора единым текстом, без скобок, таймингов и таблиц. Расставь короткие паузы знаком «...» и выдели логические ударения.
+
+2. 🎥 ПРОМПТЫ ДЛЯ ГЕНЕРАЦИИ ВИДЕО (ENGLISH, 9:16 VERTICAL):
+Напиши 3–4 покадровых промпта на английском языке для генерации видеоклипов (по 3–5 сек каждый, aspect ratio 9:16).
+- Если направление ИИ_Технологии: современный минималистичный кадр, MacBook, нейросетевые интерфейсы, уверенный эксперт в стильной одежде, кинематографичный свет, без магии и животных.
+- Если направление Метафизика: эстетичный интерьер, древний компас лопань / схемы или стилизованные 3D-персонажи Лошадь и Коза (если они есть в сценарии), четкая мимика и движение камеры.
+
+3. 📝 ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ (REELS / SHORTS / TIKTOK / TG):
+Готовый пост с первой SEO-строкой, 3 короткими тезисами, призывом перейти в @sekret_bazi и 5 релевантными хэштегами (без стоп-слов: школа, курс, урок, обучение, ученики).
+
+УТВЕРЖДЕННЫЙ СЦЕНАРИЙ:
+{script}
+"""
 async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
-    delays = [4, 8, 15, 25]
+    delays = [5, 10, 15, 25]
     last_err = None
     for attempt in range(len(delays) + 1):
         try:
@@ -99,6 +117,7 @@ async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
             if attempt < len(delays):
                 await asyncio.sleep(delays[attempt])
     raise last_err
+
 
 async def save_to_sheet(payload: dict) -> str:
     if GSHEET_URL.startswith("http"):
@@ -122,6 +141,7 @@ async def save_to_sheet(payload: dict) -> str:
             logging.error(f"Sheet error: {e}")
     return "SH-LOCAL"
 
+
 async def generate_and_send(message: types.Message, prompt_items, source: str):
     status_msg = await message.answer("⏳ Команда SHARNOVA собирает сценарий...")
     try:
@@ -144,7 +164,7 @@ async def generate_and_send(message: types.Message, prompt_items, source: str):
         })
 
         kb = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="✅ В продакшн", callback_data=f"approve:{row_id}"),
+            InlineKeyboardButton(text="✅ В продакшн (+ ТЗ на видео)", callback_data=f"approve:{row_id}"),
             InlineKeyboardButton(text="❌ В брак", callback_data=f"reject:{row_id}")
         ]])
 
@@ -153,9 +173,11 @@ async def generate_and_send(message: types.Message, prompt_items, source: str):
     except Exception as e:
         await status_msg.edit_text(f"⚠️ Временный сбой API ({type(e).__name__}). Отправьте повторно через минуту.")
 
+
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
     await message.answer("🏭 Контент-завод SHARNOVA в строю.\nОтправьте голосовое сообщение или текст с идеей ролика.")
+
 
 @dp.message(F.voice | F.audio)
 async def handle_voice(message: types.Message):
@@ -178,6 +200,7 @@ async def handle_voice(message: types.Message):
         if tmp_path and os.path.exists(tmp_path):
             os.remove(tmp_path)
 
+
 @dp.message(F.text)
 async def handle_text(message: types.Message):
     if ADMIN_ID and message.from_user.id != ADMIN_ID:
@@ -185,17 +208,31 @@ async def handle_text(message: types.Message):
     raw = message.text.replace("/new", "").strip()
     await generate_and_send(message, raw, "Текст в TG")
 
+
 @dp.callback_query(F.data.startswith(("approve:", "reject:")))
 async def handle_approval(callback: types.CallbackQuery):
     action, row_id = callback.data.split(":")
     new_status = "Утверждено" if action == "approve" else "В_брак"
     await save_to_sheet({"action": "update_status", "id": row_id, "status": new_status})
     await callback.message.edit_reply_markup(reply_markup=None)
-    await callback.message.reply(f"📌 {row_id}: {new_status}")
     await callback.answer()
+
+    if action == "reject":
+        await callback.message.reply(f"🗑 {row_id}: отправлено в брак.")
+        return
+
+    prod_msg = await callback.message.reply(f"📌 {row_id}: Утверждено! Готовлю текст для озвучки, видеопромпты и пост...")
+    try:
+        script_text = callback.message.text or ""
+        pack = await ask_gemini(PRODUCTION_PROMPT.format(script=script_text))
+        await prod_msg.edit_text(f"🎥 Производственный пакет {row_id}:\n\n{pack[:3900]}")
+    except Exception as e:
+        await prod_msg.edit_text(f"📌 {row_id}: Утверждено, но не удалось собрать видеопакет ({type(e).__name__}).")
+
 
 async def main():
     await dp.start_polling(bot)
+
 
 if __name__ == "__main__":
     asyncio.run(main())
