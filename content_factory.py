@@ -14,6 +14,7 @@ BOT_TOKEN = os.getenv("FACTORY_BOT_TOKEN")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GSHEET_URL = os.getenv("GSHEET_FACTORY_URL", "").strip()
 ADMIN_ID = int(os.getenv("ADMIN_CHAT_ID", "0"))
+TARGET_CHANNEL = os.getenv("TARGET_CHANNEL", "@sekret_bazi").strip()
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
@@ -89,14 +90,14 @@ PRODUCTION_PROMPT = """
 На основе утвержденного сценария ниже подготовь готовый производственный пакет для сборки ролика:
 
 1. 🎙 ТЕКСТ ДЛЯ ОЗВУЧКИ (TTS):
-Выпиши только живую речь диктора единым текстом, без скобок, таймингов и таблиц. Расставь короткие паузы знаком «...» и выдели логические ударения.
+Выпиши только живую речь диктора единым текстом, без скобок, таймингов и таблиц. Расставь короткие паузы знаком «...» и выдели логические акценты.
 
 2. 🎥 ПРОМПТЫ ДЛЯ ГЕНЕРАЦИИ ВИДЕО (ENGLISH, 9:16 VERTICAL):
 Напиши 3–4 покадровых промпта на английском языке для генерации видеоклипов (по 3–5 сек каждый, aspect ratio 9:16).
 - Если направление ИИ_Технологии: современный минималистичный кадр, MacBook, нейросетевые интерфейсы, уверенный эксперт в стильной одежде, кинематографичный свет, без магии и животных.
 - Если направление Метафизика: эстетичный интерьер, древний компас лопань / схемы или стилизованные 3D-персонажи Лошадь и Коза (если они есть в сценарии), четкая мимика и движение камеры.
 
-3. 📝 ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ (REELS / SHORTS / TIKTOK / TG):
+3. 📝 ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ:
 Готовый пост с первой SEO-строкой, 3 короткими тезисами, призывом перейти в @sekret_bazi и 5 релевантными хэштегами (без стоп-слов: школа, курс, урок, обучение, ученики).
 
 УТВЕРЖДЕННЫЙ СЦЕНАРИЙ:
@@ -118,29 +119,30 @@ async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
                 await asyncio.sleep(delays[attempt])
     raise last_err
 
-
-async def save_to_sheet(payload: dict) -> str:
+async def call_gsheet(payload: dict) -> dict:
     if GSHEET_URL.startswith("http"):
         try:
-            safe_payload = {
-                "action": payload.get("action", ""),
-                "id": payload.get("id", ""),
-                "status": payload.get("status", ""),
-                "direction": payload.get("direction", ""),
-                "idea_source": payload.get("idea_source", ""),
-                "brief": str(payload.get("brief", ""))[:300],
-                "fact_used": "База SHARNOVA",
-                "script": str(payload.get("script", ""))[:1400],
-                "editor_status": payload.get("editor_status", "")
-            }
             async with aiohttp.ClientSession() as session:
-                async with session.get(GSHEET_URL, params=safe_payload, timeout=15) as resp:
-                    data = await resp.json(content_type=None)
-                    return data.get("id", "SH-NEW")
+                async with session.get(GSHEET_URL, params=payload, timeout=15) as resp:
+                    return await resp.json(content_type=None)
         except Exception as e:
             logging.error(f"Sheet error: {e}")
-    return "SH-LOCAL"
+    return {}
 
+async def save_to_sheet(payload: dict) -> str:
+    safe_payload = {
+        "action": payload.get("action", ""),
+        "id": payload.get("id", ""),
+        "status": payload.get("status", ""),
+        "direction": payload.get("direction", ""),
+        "idea_source": payload.get("idea_source", ""),
+        "brief": str(payload.get("brief", ""))[:300],
+        "fact_used": "База SHARNOVA",
+        "script": str(payload.get("script", ""))[:1400],
+        "editor_status": payload.get("editor_status", "")
+    }
+    data = await call_gsheet(safe_payload)
+    return data.get("id", "SH-NEW") if data else "SH-LOCAL"
 
 async def generate_and_send(message: types.Message, prompt_items, source: str):
     status_msg = await message.answer("⏳ Команда SHARNOVA собирает сценарий...")
@@ -173,11 +175,49 @@ async def generate_and_send(message: types.Message, prompt_items, source: str):
     except Exception as e:
         await status_msg.edit_text(f"⚠️ Временный сбой API ({type(e).__name__}). Отправьте повторно через минуту.")
 
+async def fetch_one_radar_trend():
+    data = await call_gsheet({"action": "pull_radar"})
+    if data.get("status") == "ok":
+        return data
+    return None
 
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
-    await message.answer("🏭 Контент-завод SHARNOVA в строю.\nОтправьте голосовое сообщение или текст с идеей ролика.")
+    await message.answer(
+        "🏭 Контент-завод SHARNOVA в строю.\n"
+        "• Отправьте голос или текст — соберу сценарий.\n"
+        "• /radar — взять свежий тренд из RADAR_INBOX.\n"
+        "• /stats SH-007 15400 72% 18 — записать аналитику в HOOK_LIBRARY."
+    )
 
+@dp.message(Command("radar"))
+async def cmd_radar(message: types.Message):
+    if ADMIN_ID and message.from_user.id != ADMIN_ID:
+        return
+    trend = await fetch_one_radar_trend()
+    if not trend:
+        await message.answer("📡 В очереди RADAR_INBOX пока нет новых тем со статусом «Новый».")
+        return
+    brief = f"Тренд из Радара ({trend.get('id')}): {trend.get('topic')}\nМетрики: {trend.get('metrics')}"
+    await generate_and_send(message, brief, f"Радар {trend.get('id')}")
+
+@dp.message(Command("stats"))
+async def cmd_stats(message: types.Message):
+    if ADMIN_ID and message.from_user.id != ADMIN_ID:
+        return
+    parts = message.text.split()
+    if len(parts) < 5:
+        await message.answer("📊 Формат команды:\n/stats SH-007 15400 72% 18\n(ID ролика, просмотры, удержание на 3-й сек, лиды)")
+        return
+    _, row_id, views, retention, leads = parts[:5]
+    await call_gsheet({
+        "action": "save_stats",
+        "id": row_id.upper(),
+        "views": views,
+        "retention": retention,
+        "leads": leads
+    })
+    await message.answer(f"📈 Метрики для {row_id.upper()} записаны в HOOK_LIBRARY:\n👁 Просмотры: {views} | ⏱ Удержание: {retention} | 🎯 Лиды: {leads}")
 
 @dp.message(F.voice | F.audio)
 async def handle_voice(message: types.Message):
@@ -200,14 +240,11 @@ async def handle_voice(message: types.Message):
         if tmp_path and os.path.exists(tmp_path):
             os.remove(tmp_path)
 
-
-@dp.message(F.text)
+@dp.message(F.text & ~F.text.startswith("/"))
 async def handle_text(message: types.Message):
     if ADMIN_ID and message.from_user.id != ADMIN_ID:
         return
-    raw = message.text.replace("/new", "").strip()
-    await generate_and_send(message, raw, "Текст в TG")
-
+    await generate_and_send(message, message.text.strip(), "Текст в TG")
 
 @dp.callback_query(F.data.startswith(("approve:", "reject:")))
 async def handle_approval(callback: types.CallbackQuery):
@@ -225,14 +262,42 @@ async def handle_approval(callback: types.CallbackQuery):
     try:
         script_text = callback.message.text or ""
         pack = await ask_gemini(PRODUCTION_PROMPT.format(script=script_text))
-        await prod_msg.edit_text(f"🎥 Производственный пакет {row_id}:\n\n{pack[:3900]}")
+        pub_kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text=f"📢 Опубликовать пост в {TARGET_CHANNEL}", callback_data=f"publish:{row_id}")
+        ]])
+        await prod_msg.edit_text(f"🎥 Производственный пакет {row_id}:\n\n{pack[:3900]}", reply_markup=pub_kb)
     except Exception as e:
         await prod_msg.edit_text(f"📌 {row_id}: Утверждено, но не удалось собрать видеопакет ({type(e).__name__}).")
 
+@dp.callback_query(F.data.startswith("publish:"))
+async def handle_publish(callback: types.CallbackQuery):
+    _, row_id = callback.data.split(":")
+    full_text = callback.message.text or ""
+    marker = "ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ:"
+    post_text = full_text.split(marker, 1)[1].strip() if marker in full_text else full_text
+    try:
+        await bot.send_message(TARGET_CHANNEL, post_text)
+        await save_to_sheet({"action": "update_status", "id": row_id, "status": "Опубликовано"})
+        await callback.message.edit_reply_markup(reply_markup=None)
+        await callback.answer("✅ Опубликовано в канал!")
+        await callback.message.reply(f"📢 Пост по {row_id} опубликован в {TARGET_CHANNEL}, статус в таблице обновлён.")
+    except Exception as e:
+        await callback.answer(f"Ошибка публикации: {type(e).__name__}", show_alert=True)
+
+async def radar_watcher():
+    while True:
+        await asyncio.sleep(900)
+        if not ADMIN_ID:
+            continue
+        trend = await fetch_one_radar_trend()
+        if trend:
+            brief = f"Тренд из Радара ({trend.get('id')}): {trend.get('topic')}\nМетрики: {trend.get('metrics')}"
+            fake_msg = await bot.send_message(ADMIN_ID, f"📡 Поступил горячий тренд из Радара ({trend.get('id')})! Собираю сценарий...")
+            await generate_and_send(fake_msg, brief, f"Радар {trend.get('id')}")
 
 async def main():
+    asyncio.create_task(radar_watcher())
     await dp.start_polling(bot)
-
 
 if __name__ == "__main__":
     asyncio.run(main())
