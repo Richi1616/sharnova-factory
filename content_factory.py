@@ -1,4 +1,5 @@
 import os
+import io
 import asyncio
 import logging
 import aiohttp
@@ -6,6 +7,7 @@ from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from google import genai
+from google.genai import types as genai_types
 
 logging.basicConfig(level=logging.INFO)
 
@@ -55,9 +57,9 @@ SKILL_TRIPLE_HOOK = """
 3. Целевое действие в конце (кодовое слово / @sekret_bazi).
 """
 
-async def ask_gemini(model_name: str, prompt: str) -> str:
+async def ask_gemini(contents) -> str:
     resp = await asyncio.wait_for(
-        client.aio.models.generate_content(model=model_name, contents=prompt),
+        client.aio.models.generate_content(model=MODEL_WRITER, contents=contents),
         timeout=30.0
     )
     return resp.text
@@ -74,38 +76,19 @@ async def save_to_sheet(payload: dict) -> str:
             logging.error(f"Sheet error: {e}")
     return "SH-LOCAL"
 
-@dp.message(Command("start"))
-async def cmd_start(message: types.Message):
-    await message.answer("🏭 Контент-завод SHARNOVA готов.\nКоманда: /new Метафизика | Тема ролика")
-
-@dp.message(Command("new"))
-async def cmd_new(message: types.Message):
-    if ADMIN_ID and message.from_user.id != ADMIN_ID:
-        return
-    raw = message.text.replace("/new", "").strip()
-    if "|" not in raw:
-        await message.answer("⚠️ Формат: /new Метафизика | Почему нельзя ставить кровать напротив двери")
-        return
-
-    direction, topic = [x.strip() for x in raw.split("|", 1)]
-    status_msg = await message.answer(f"⏳ Шаг 1/3: Стратег подбирает факт и цифру по теме «{topic}»...")
-
+async def run_pipeline(message: types.Message, direction: str, topic: str, source: str):
+    status_msg = await message.answer(f"⏳ ({direction}) Шаг 1/3: Стратег подбирает факт по теме «{topic}»...")
     try:
         facts_text = "\n".join(LOCAL_FACTS.get(direction, LOCAL_FACTS["Метафизика"]))
         brief = await ask_gemini(
-            MODEL_WRITER,
             f"Ты Контент-стратег SHARNOVA. Тема: {topic}. Выбери ОДИН факт с цифрой из списка:\n{facts_text}\nСделай короткий бриф (ЦА, боль, кодовое слово, выбранная цифра, угол подачи с Лошадью и Козой)."
         )
 
         await status_msg.edit_text("✍️ Шаг 2/3: Сценарист пишет Triple Hook 360°...")
-        script = await ask_gemini(
-            MODEL_WRITER,
-            f"{SKILL_TRIPLE_HOOK}\n\nБРИФ:\n{brief}\n\nНапиши 1 сильный сценарий Reels."
-        )
+        script = await ask_gemini(f"{SKILL_TRIPLE_HOOK}\n\nБРИФ:\n{brief}\n\nНапиши 1 сильный сценарий Reels.")
 
         await status_msg.edit_text("🛡 Шаг 3/3: Главред проверяет по чек-листу...")
         verdict = await ask_gemini(
-            MODEL_EDITOR,
             f"Проверь сценарий: нет ли приветствий, есть ли цифра из брифа, есть ли противопоставление, нет ли слов школа/курс/урок/обучение/ученики. Ответь APPROVED или напиши правку.\n\n{script}"
         )
 
@@ -113,7 +96,7 @@ async def cmd_new(message: types.Message):
         row_id = await save_to_sheet({
             "action": "save_script",
             "direction": direction,
-            "idea_source": "Ручной запуск в TG",
+            "idea_source": source,
             "brief": brief,
             "fact_used": "База SHARNOVA",
             "script": script,
@@ -129,6 +112,47 @@ async def cmd_new(message: types.Message):
         await message.answer(f"🎬 Готов сценарий {row_id} ({direction})\n🛡 {editor_status}\n\n{script[:3500]}", reply_markup=kb)
     except Exception as e:
         await status_msg.edit_text(f"❌ Ошибка: {type(e).__name__}: {str(e)[:400]}")
+
+@dp.message(Command("start"))
+async def cmd_start(message: types.Message):
+    await message.answer("🏭 Контент-завод SHARNOVA готов!\n\nПросто отправьте голосовое сообщение или напишите идею обычным текстом.")
+
+@dp.message(F.voice)
+async def handle_voice(message: types.Message):
+    if ADMIN_ID and message.from_user.id != ADMIN_ID:
+        return
+    wait_msg = await message.answer("🎙 Слушаю голосовое и определяю тему...")
+    try:
+        buf = io.BytesIO()
+        await bot.download(message.voice, destination=buf)
+        audio_part = genai_types.Part.from_bytes(data=buf.getvalue(), mime_type="audio/ogg")
+        prompt = (
+            "Прослушай голосовую идею для Reels. Определи направление (строго Метафизика или ИИ_Технологии) "
+            "и сформулируй четкую тему ролика. Ответь СТРОГО в формате: Направление | Тема"
+        )
+        parsed = await ask_gemini([audio_part, prompt])
+        direction, topic = [x.strip() for x in parsed.split("|", 1)]
+        if direction not in ("Метафизика", "ИИ_Технологии"):
+            direction = "Метафизика"
+        await wait_msg.delete()
+        await run_pipeline(message, direction, topic, "Голос в TG")
+    except Exception as e:
+        await wait_msg.edit_text(f"❌ Не удалось распознать голос: {str(e)[:300]}")
+
+@dp.message(F.text)
+async def handle_text(message: types.Message):
+    if ADMIN_ID and message.from_user.id != ADMIN_ID:
+        return
+    raw = message.text.replace("/new", "").strip()
+    if "|" in raw:
+        direction, topic = [x.strip() for x in raw.split("|", 1)]
+    else:
+        parsed = await ask_gemini(
+            f"Определи направление для темы Reels (строго Метафизика или ИИ_Технологии): «{raw}». Ответь одним словом."
+        )
+        direction = "ИИ_Технологии" if "ИИ" in parsed else "Метафизика"
+        topic = raw
+    await run_pipeline(message, direction, topic, "Текст в TG")
 
 @dp.callback_query(F.data.startswith(("approve:", "reject:")))
 async def handle_approval(callback: types.CallbackQuery):
