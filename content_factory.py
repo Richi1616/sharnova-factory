@@ -18,8 +18,8 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-MODEL_WRITER = "gemini-2.5-flash"
-MODEL_EDITOR = "gemini-2.5-flash-lite"
+MODEL_WRITER = "gemini-3.5-flash-lite"
+MODEL_EDITOR = "gemini-3.5-flash-lite"
 
 LOCAL_FACTS = {
     "Метафизика": [
