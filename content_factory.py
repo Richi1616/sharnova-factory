@@ -1,5 +1,5 @@
 import os
-import io
+import tempfile
 import asyncio
 import logging
 import aiohttp
@@ -7,7 +7,6 @@ from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from google import genai
-from google.genai import types as genai_types
 
 logging.basicConfig(level=logging.INFO)
 
@@ -56,17 +55,17 @@ SKILL_TRIPLE_HOOK = """
 3. Целевое действие в конце (кодовое слово / @sekret_bazi).
 """
 
-async def ask_gemini(contents) -> str:
+async def ask_gemini(contents, timeout_sec: float = 45.0) -> str:
     resp = await asyncio.wait_for(
         client.aio.models.generate_content(model=MODEL_NAME, contents=contents),
-        timeout=30.0
+        timeout=timeout_sec
     )
     return resp.text
 
 async def save_to_sheet(payload: dict) -> str:
     if GSHEET_URL.startswith("http"):
         try:
-            short_payload = {k: str(v)[:600] for k, v in payload.items()}
+            short_payload = {k: str(v)[:500] for k, v in payload.items()}
             async with aiohttp.ClientSession() as session:
                 async with session.get(GSHEET_URL, params=short_payload, timeout=12) as resp:
                     data = await resp.json(content_type=None)
@@ -120,20 +119,23 @@ async def cmd_start(message: types.Message):
 async def handle_voice(message: types.Message):
     if ADMIN_ID and message.from_user.id != ADMIN_ID:
         return
-    wait_msg = await message.answer("🎙 Слушаю голосовое и определяю тему...")
+    wait_msg = await message.answer("🎙 Расшифровываю голос...")
+    tmp_path = None
     try:
         file_obj = message.voice or message.audio
-        buf = io.BytesIO()
-        await bot.download(file_obj, destination=buf)
-        buf.seek(0)
-        audio_bytes = buf.read()
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".ogg") as tmp:
+            tmp_path = tmp.name
+        await bot.download(file_obj, destination=tmp_path)
 
-        audio_part = genai_types.Part.from_bytes(data=audio_bytes, mime_type="audio/ogg")
-        prompt = (
-            "Прослушай голосовую идею для Reels. Определи направление (строго Метафизика или ИИ_Технологии) "
-            "и сформулируй четкую тему ролика. Ответь СТРОГО в формате: Направление | Тема"
+        uploaded = await asyncio.wait_for(
+            client.aio.files.upload(file=tmp_path, config={"mime_type": "audio/ogg"}),
+            timeout=30.0
         )
-        parsed = await ask_gemini([audio_part, prompt])
+        prompt = (
+            "Прослушай голосовое. Определи направление (строго Метафизика или ИИ_Технологии) "
+            "и сформулируй тему ролика в 5-10 слов. Ответь СТРОГО в формате: Направление | Тема"
+        )
+        parsed = await ask_gemini([uploaded, prompt], timeout_sec=60.0)
         if "|" in parsed:
             direction, topic = [x.strip() for x in parsed.split("|", 1)]
         else:
@@ -145,6 +147,9 @@ async def handle_voice(message: types.Message):
         await run_pipeline(message, direction, topic, "Голос в TG")
     except Exception as e:
         await wait_msg.edit_text(f"❌ Ошибка голоса: {type(e).__name__}: {str(e)[:300]}")
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)
 
 @dp.message(F.text)
 async def handle_text(message: types.Message):
