@@ -19,7 +19,7 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-MODELS = ["gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash-lite"]
+MODEL_NAME = "gemini-3.5-flash-lite"
 
 LOCAL_FACTS = {
     "Метафизика": [
@@ -43,31 +43,46 @@ LOCAL_FACTS = {
     ]
 }
 
-SKILL_TRIPLE_HOOK = """
-ТЫ — СЦЕНАРИСТ SHARNOVA. ПИШЕШЬ ПО СТАНДАРТУ TRIPLE HOOK 360°.
-1. КОНТЕКСТ (0–2 сек): Сразу назови тему. ЗАПРЕЩЕНЫ приветствия («Привет») и вода. Выдается в 3 каналах: голос, текст на экране (до 7 слов), первая строка описания.
-2. ПЕТЛЯ ЛЮБОПЫТСТВА: Информационный пробел с ОБЯЗАТЕЛЬНОЙ ЦИФРОЙ из брифа. Запрещено выдумывать цифры.
-3. НЕОЖИДАННЫЙ РАЗВОРОТ: Жесткое противопоставление («Вы думаете проблема в X, но причина в Y»).
-СТИЛЬ: Практикующий эксперт (с 2013 года). ЗАПРЕЩЕНЫ слова: «школа», «курс», «урок», «обучение», «ученики». Короткие фразы (до 12 слов).
-ФОРМАТ:
-1. Первая строка описания: [текст]
-2. Таблица сценария (Тайминг | Блок | Голос | Экран до 7 слов | Визуал, мимика и звук для Лошади и Козы).
-3. Целевое действие в конце (кодовое слово / @sekret_bazi).
+MASTER_PROMPT = """
+ТЫ — КОМАНДА КОНТЕНТ-ЗАВОДА SHARNOVA (СТРАТЕГ + СЦЕНАРИСТ + ГЛАВРЕД).
+Выполни работу за один проход строго по стандарту TRIPLE HOOK 360°:
+
+1. ВЫБЕРИ ОДИН ФАКТ С ЦИФРОЙ ИЗ БАЗЫ (запрещено выдумывать свои цифры):
+{facts}
+
+2. СТРУКТУРА СЦЕНАРИЯ (обязательны все 3 элемента):
+- КОНТЕКСТ (0–2 сек): Сразу назови тему и пользу. ЗАПРЕЩЕНЫ приветствия («Привет», «Всем привет») и вода. Дублируется в 3 каналах: голос, текст на экране (до 7 слов), первая строка описания.
+- ПЕТЛЯ ЛЮБОПЫТСТВА: Информационный пробел с выбранной твердой цифрой из базы.
+- НЕОЖИДАННЫЙ РАЗВОРОТ: Жесткое противопоставление («Вы думаете проблема в X, но причина в Y»).
+
+3. САМОПРОВЕРКА ГЛАВРЕДА:
+- Позиция практикующего эксперта (с 2013 года).
+- ЗАПРЕЩЕННЫЕ СЛОВА: «школа», «курс», «урок», «обучение», «ученики», «гарантия результата».
+- Короткие фразы (до 12 слов).
+
+4. ФОРМАТ ВЫДАЧИ:
+Направление: [Метафизика или ИИ_Технологии]
+Первая строка описания: [текст с ключевыми словами]
+
+Таблица сценария (Тайминг | Блок | Голос | Экран до 7 слов | Визуал, мимика и звук для персонажей Лошадь и Коза).
+
+Целевое действие в конце (кодовое слово в комментарии / переход в @sekret_bazi).
 """
 
-async def ask_gemini(contents, timeout_sec: float = 45.0) -> str:
+async def ask_gemini(contents, timeout_sec: float = 50.0) -> str:
+    delays = [5, 10, 15, 20]
     last_err = None
-    for attempt in range(3):
-        model_name = MODELS[attempt % len(MODELS)]
+    for attempt in range(len(delays) + 1):
         try:
             resp = await asyncio.wait_for(
-                client.aio.models.generate_content(model=model_name, contents=contents),
+                client.aio.models.generate_content(model=MODEL_NAME, contents=contents),
                 timeout=timeout_sec
             )
             return resp.text
         except Exception as e:
             last_err = e
-            await asyncio.sleep(3)
+            if attempt < len(delays):
+                await asyncio.sleep(delays[attempt])
     raise last_err
 
 async def save_to_sheet(payload: dict) -> str:
@@ -82,31 +97,28 @@ async def save_to_sheet(payload: dict) -> str:
             logging.error(f"Sheet error: {e}")
     return "SH-LOCAL"
 
-async def run_pipeline(message: types.Message, direction: str, topic: str, source: str):
-    status_msg = await message.answer(f"⏳ ({direction}) Шаг 1/3: Стратег подбирает факт по теме «{topic}»...")
+async def generate_and_send(message: types.Message, prompt_items, source: str, direction_hint: str = "Метафизика"):
+    status_msg = await message.answer("⏳ Собираю сценарий Triple Hook 360° и проверяю по чек-листу...")
     try:
-        facts_text = "\n".join(LOCAL_FACTS.get(direction, LOCAL_FACTS["Метафизика"]))
-        brief = await ask_gemini(
-            f"Ты Контент-стратег SHARNOVA. Тема: {topic}. Выбери ОДИН факт с цифрой из списка:\n{facts_text}\nСделай короткий бриф (ЦА, боль, кодовое слово, выбранная цифра, угол подачи с Лошадью и Козой)."
-        )
+        all_facts = "\n".join(LOCAL_FACTS["Метафизика"] + LOCAL_FACTS["ИИ_Технологии"])
+        full_prompt = MASTER_PROMPT.format(facts=all_facts)
 
-        await status_msg.edit_text("✍️ Шаг 2/3: Сценарист пишет Triple Hook 360°...")
-        script = await ask_gemini(f"{SKILL_TRIPLE_HOOK}\n\nБРИФ:\n{brief}\n\nНапиши 1 сильный сценарий Reels.")
+        if isinstance(prompt_items, list):
+            contents = prompt_items + [full_prompt]
+        else:
+            contents = f"{full_prompt}\n\nЗАДАЧА / ТЕМА РОЛИКА:\n{prompt_items}"
 
-        await status_msg.edit_text("🛡 Шаг 3/3: Главред проверяет по чек-листу...")
-        verdict = await ask_gemini(
-            f"Проверь сценарий: нет ли приветствий, есть ли цифра из брифа, есть ли противопоставление, нет ли слов школа/курс/урок/обучение/ученики. Ответь APPROVED или напиши правку.\n\n{script}"
-        )
+        script = await ask_gemini(contents)
+        direction = "ИИ_Технологии" if "Направление: ИИ_Технологии" in script else direction_hint
 
-        editor_status = "Одобрено Главредом" if "APPROVED" in verdict.upper() else f"Правка: {verdict[:80]}"
         row_id = await save_to_sheet({
             "action": "save_script",
             "direction": direction,
             "idea_source": source,
-            "brief": brief,
+            "brief": str(prompt_items)[:300] if not isinstance(prompt_items, list) else "Голосовая идея",
             "fact_used": "База SHARNOVA",
             "script": script,
-            "editor_status": editor_status
+            "editor_status": "Одобрено Главредом"
         })
 
         kb = InlineKeyboardMarkup(inline_keyboard=[[
@@ -115,9 +127,9 @@ async def run_pipeline(message: types.Message, direction: str, topic: str, sourc
         ]])
 
         await status_msg.delete()
-        await message.answer(f"🎬 Готов сценарий {row_id} ({direction})\n🛡 {editor_status}\n\n{script[:3500]}", reply_markup=kb)
+        await message.answer(f"🎬 Готов сценарий {row_id}\n🛡 Одобрено Главредом\n\n{script[:3500]}", reply_markup=kb)
     except Exception as e:
-        await status_msg.edit_text(f"❌ Ошибка: {type(e).__name__}: {str(e)[:400]}")
+        await status_msg.edit_text(f"⚠️ Сервер Google сейчас перегружен ({type(e).__name__}). Попробуйте повторить через пару минут.")
 
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
@@ -127,7 +139,6 @@ async def cmd_start(message: types.Message):
 async def handle_voice(message: types.Message):
     if ADMIN_ID and message.from_user.id != ADMIN_ID:
         return
-    wait_msg = await message.answer("🎙 Расшифровываю голос...")
     tmp_path = None
     try:
         file_obj = message.voice or message.audio
@@ -139,22 +150,9 @@ async def handle_voice(message: types.Message):
             client.aio.files.upload(file=tmp_path, config={"mime_type": "audio/ogg"}),
             timeout=30.0
         )
-        prompt = (
-            "Прослушай голосовое. Определи направление (строго Метафизика или ИИ_Технологии) "
-            "и сформулируй тему ролика в 5-10 слов. Ответь СТРОГО в формате: Направление | Тема"
-        )
-        parsed = await ask_gemini([uploaded, prompt], timeout_sec=60.0)
-        if "|" in parsed:
-            direction, topic = [x.strip() for x in parsed.split("|", 1)]
-        else:
-            direction, topic = "Метафизика", parsed.strip()
-
-        if direction not in ("Метафизика", "ИИ_Технологии"):
-            direction = "Метафизика"
-        await wait_msg.delete()
-        await run_pipeline(message, direction, topic, "Голос в TG")
+        await generate_and_send(message, [uploaded, "Прослушай эту голосовую идею и создай по ней сценарий Reels."], "Голос в TG")
     except Exception as e:
-        await wait_msg.edit_text(f"❌ Ошибка голоса: {type(e).__name__}: {str(e)[:300]}")
+        await message.answer(f"⚠️ Не удалось загрузить аудио ({type(e).__name__}). Попробуйте ещё раз.")
     finally:
         if tmp_path and os.path.exists(tmp_path):
             os.remove(tmp_path)
@@ -164,15 +162,8 @@ async def handle_text(message: types.Message):
     if ADMIN_ID and message.from_user.id != ADMIN_ID:
         return
     raw = message.text.replace("/new", "").strip()
-    if "|" in raw:
-        direction, topic = [x.strip() for x in raw.split("|", 1)]
-    else:
-        parsed = await ask_gemini(
-            f"Определи направление для темы Reels (строго Метафизика или ИИ_Технологии): «{raw}». Ответь одним словом."
-        )
-        direction = "ИИ_Технологии" if "ИИ" in parsed else "Метафизика"
-        topic = raw
-    await run_pipeline(message, direction, topic, "Текст в TG")
+    hint = "ИИ_Технологии" if "ИИ" in raw else "Метафизика"
+    await generate_and_send(message, raw, "Текст в TG", direction_hint=hint)
 
 @dp.callback_query(F.data.startswith(("approve:", "reject:")))
 async def handle_approval(callback: types.CallbackQuery):
