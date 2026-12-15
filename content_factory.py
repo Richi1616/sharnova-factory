@@ -19,7 +19,7 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-MODEL_NAME = "gemini-3.5-flash-lite"
+MODELS = ["gemini-3.5-flash-lite", "gemini-4-hydrogen"]
 
 LOCAL_FACTS = {
     "Метафизика": [
@@ -56,11 +56,19 @@ SKILL_TRIPLE_HOOK = """
 """
 
 async def ask_gemini(contents, timeout_sec: float = 45.0) -> str:
-    resp = await asyncio.wait_for(
-        client.aio.models.generate_content(model=MODEL_NAME, contents=contents),
-        timeout=timeout_sec
-    )
-    return resp.text
+    last_err = None
+    for attempt in range(3):
+        model_name = MODELS[attempt % len(MODELS)]
+        try:
+            resp = await asyncio.wait_for(
+                client.aio.models.generate_content(model=model_name, contents=contents),
+                timeout=timeout_sec
+            )
+            return resp.text
+        except Exception as e:
+            last_err = e
+            await asyncio.sleep(3)
+    raise last_err
 
 async def save_to_sheet(payload: dict) -> str:
     if GSHEET_URL.startswith("http"):
