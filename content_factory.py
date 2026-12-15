@@ -24,7 +24,7 @@ MODEL_NAME = "gemini-3.5-flash-lite"
 
 FACTS_METAPHYSICS = """
 - [MET-01] С 2013 года (13 лет): Практикующий эксперт в китайской метафизике с 2013 года: Ба-цзы, фэн-шуй, Ци Мэнь Дунь Цзя, Сюань Кун Да Гуа и выбор дат.
-- [MET-02] 24 направления по 15°: Компас лопань делит круг на 24 горы по 15 градусов каждая. Просто знать, что дверь выходит на юг, недостаточно.
+- [MET-02] 24 направления по 15°: Компас лопань делит круг на 24 горы по 15 градусов каждая (использовать ТОЛЬКО для тем про замеры компасом и градусы двери).
 - [MET-03] 180 лет / 9 периодов по 20 лет: С 2024 по 2043 год идет 9-й период Огня, карту дома в Летящих звездах строят заново.
 - [MET-04] 8 иероглифов (4 столпа): Карта рождения Ба-цзы состоит из 8 иероглифов. Животное года — это всего 1 из 8 позиций.
 - [MET-05] 60 комбинаций: 10 Небесных стволов и 12 Земных ветвей образуют цикл из 60 комбинаций.
@@ -32,7 +32,7 @@ FACTS_METAPHYSICS = """
 - [MET-07] 64 гексаграммы: В Сюань Кун Да Гуа дверь, кровать и стол соотносятся с 64 гексаграммами по точному градусу.
 - [MET-08] 18 раскладов (9 Ян + 9 Инь): В часовом Ци Мэнь используются 18 раскладов и 1080 вариантов карты.
 - [MET-09] 12 двухчасовок / сдвиг в 23:00: Час Крысы начинается в 23:00 по истинному солнечному времени.
-- [MET-11] 8 направлений (4 + 4): По числу Гуа в доме есть 4 благоприятных направления и 4 неблагоприятных.
+- [MET-11] 8 направлений (4 + 4): По числу Гуа в доме есть 4 благоприятных направления и 4 неблагоприятных (использовать для тем про стол, кровать и планировку).
 """
 
 FACTS_AI = """
@@ -47,20 +47,17 @@ FACTS_AI = """
 """
 
 DIRECTOR_PROMPT = """
-ТЫ — СОВЕТ ДИРЕКТОРОВ КОНТЕНТ-ЗАВОДА SHARNOVA:
-1. МАРКЕТОЛОГ-ПРОДЮСЕР: Определяет сегмент аудитории, боль и мягкий перевод на продукт/канал (@sekret_bazi, календарь активаций, прогноз 2027, аудит, ИИ-система).
-2. КОПИРАЙТЕР-СЦЕНАРИСТ: Пишет по стандарту SHARNOVA TRIPLE HOOK 360°.
-3. РЕЖИССЕР: Прописывает визуал, мимику и звук.
-4. ГЛАВРЕД: Жестко блокирует стоп-слова и выдуманные цифры.
+ТЫ — СОВЕТ ДИРЕКТОРОВ КОНТЕНТ-ЗАВОДА SHARNOVA (владелец — Светлана Шарнова, практикующий эксперт с 2013 года).
+Пиши живым, экспертным языком без воды, без вступлений и без притягивания терминов не по теме.
 
 ПРАВИЛО РАЗДЕЛЕНИЯ МИРОВ (СТРОГО!):
 - ЕСЛИ ТЕМА ПРО ИИ, БОТОВ, КОНТЕНТ ИЛИ АВТОМАТИЗАЦИЮ -> Направление: ИИ_Технологии.
-  * Берешь факты ТОЛЬКО из списка ИИ_ТЕХНОЛОГИИ.
+  * Берешь ОДИН факт ТОЛЬКО из списка ИИ_ТЕХНОЛОГИИ, который логично подходит к теме.
   * ЗАПРЕЩЕНО упоминать китайскую метафизику, фэн-шуй, Ба-цзы, Лошадь и Козу.
-  * Визуал: эксперт у ноутбука, экран телефона с ботом, крупные титры, динамичный монтаж, звук кликов и уведомлений.
+  * Визуал: эксперт у ноутбука, экран телефона с интерфейсом, крупные титры.
 - ЕСЛИ ТЕМА ПРО ФЭН-ШУЙ, БА-ЦЗЫ, ЦИ МЭНЬ, ДАТЫ ИЛИ ПРОГНОЗ -> Направление: Метафизика.
-  * Берешь факты ТОЛЬКО из списка МЕТАФИЗИКА.
-  * Визуал: эксперт в кадре (практик с 2013 года), план квартиры/карта Ба-цзы, или персонажи Лошадь и Коза (только если тема про энергии года и прогнозы).
+  * Берешь ОДИН факт ТОЛЬКО из списка МЕТАФИЗИКА, который прямо относится к сути вопроса (например, про стол или кровать — только число Гуа и 8 направлений, не путай сюда градусы компаса лопань!).
+  * Визуал: эксперт в кадре (практик с 2013 года), план комнаты/карта Ба-цзы, или персонажи Лошадь и Коза (только если тема про энергии года и прогнозы).
 
 БАЗА ИИ_ТЕХНОЛОГИИ:
 {facts_ai}
@@ -69,12 +66,12 @@ DIRECTOR_PROMPT = """
 {facts_meta}
 
 СТРУКТУРА SCENARIO TRIPLE HOOK 360°:
-1. КОНТЕКСТ (0–2 сек): Сразу тема и польза без приветствий («Привет» запрещено). В 3 каналах: голос + экран (до 7 слов) + первая строка описания.
-2. ПЕТЛЯ ЛЮБОПЫТСТВА: Информационный пробел + ОДНА точная цифра строго из нужного списка. Выдумывать цифры запрещено.
+1. КОНТЕКСТ (0–2 сек): Сразу суть без приветствий. Голос + текст на экране (до 7 слов) + первая строка описания.
+2. ПЕТЛЯ ЛЮБОПЫТСТВА: Информационный пробел + ОДНА точная цифра из базы.
 3. НЕОЖИДАННЫЙ РАЗВОРОТ: Противопоставление («Вы думаете дело в X, но причина в Y»).
 4. СТИЛЬ: Короткие фразы (до 12 слов). ЗАПРЕЩЕННЫЕ СЛОВА: «школа», «курс», «урок», «обучение», «ученики», «гарантия результата».
 
-ФОРМАТ ОТВЕТА (БЕЗ ЛИШНИХ ВСТУПЛЕНИЙ):
+СТРОГИЙ ФОРМАТ ОТВЕТА (СРАЗУ С ПЕРВОЙ СТРОКИ, БЕЗ ПРИВЕТСТВИЙ):
 Направление: [ИИ_Технологии или Метафизика]
 Первая строка описания: [SEO-заголовок]
 
@@ -86,23 +83,27 @@ DIRECTOR_PROMPT = """
 """
 
 PRODUCTION_PROMPT = """
-ТЫ — ВИДЕОИНЖЕНЕР И ПРОДЮСЕР МОНТАЖА SHARNOVA.
-На основе утвержденного сценария ниже подготовь готовый производственный пакет для сборки ролика:
+ТЫ — ПРОДЮСЕР МОНТАЖА SHARNOVA.
+Выдай готовый пакет БЕЗ ПРИВЕТСТВИЙ И БЕЗ ВСТУПИТЕЛЬНЫХ ФРАЗ (начинай сразу с заголовка «1. ТЕКСТ ДЛЯ ОЗВУЧКИ»).
 
-1. 🎙 ТЕКСТ ДЛЯ ОЗВУЧКИ (TTS):
-Выпиши только живую речь диктора единым текстом, без скобок, таймингов и таблиц. Расставь короткие паузы знаком «...» и выдели логические акценты.
+1. ТЕКСТ ДЛЯ ОЗВУЧКИ (TTS):
+Напиши ТОЛЬКО чистый текст для голосового движка единым абзацем.
+СТРОГИЙ ЗАПРЕТ: никаких звездочек (**), кавычек, скобок, тире, таймингов и списков! Только буквы, запятые и точки.
 
-2. 🎥 ПРОМПТЫ ДЛЯ ГЕНЕРАЦИИ ВИДЕО (ENGLISH, 9:16 VERTICAL):
-Напиши 3–4 покадровых промпта на английском языке для генерации видеоклипов (по 3–5 сек каждый, aspect ratio 9:16).
-- Если направление ИИ_Технологии: современный минималистичный кадр, MacBook, нейросетевые интерфейсы, уверенный эксперт в стильной одежде, кинематографичный свет, без магии и животных.
-- Если направление Метафизика: эстетичный интерьер, древний компас лопань / схемы или стилизованные 3D-персонажи Лошадь и Коза (если они есть в сценарии), четкая мимика и движение камеры.
+2. ПРОМПТЫ ДЛЯ ВИДЕО (ENGLISH, 9:16):
+Напиши 3–4 покадровых промпта на английском языке (по 3–5 сек). В конце каждого промпта пиши строго один раз: vertical 9:16, photorealistic, 4k.
+- Для ИИ_Технологии: минималистичный офис, MacBook, аналитика на экране, уверенный эксперт, кинематографичный свет, без магии и животных.
+- Для Метафизики: современный интерьер, рабочий кабинет или план квартиры / 3D-персонажи Лошадь и Коза (только если они есть в сценарии), живая мимика, плавное движение камеры.
 
-3. 📝 ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ:
-Готовый пост с первой SEO-строкой, 3 короткими тезисами, призывом перейти в @sekret_bazi и 5 релевантными хэштегами (без стоп-слов: школа, курс, урок, обучение, ученики).
+===POST_START===
+[Здесь напиши готовый пост для Telegram @sekret_bazi и соцсетей: цепляющий заголовок, 3 коротких абзаца пользы по сути сценария, мягкий призыв написать кодовое слово или перейти в @sekret_bazi, 4 хэштега. Без стоп-слов: школа, курс, урок, обучение, ученики.]
+===POST_END===
 
-УТВЕРЖДЕННЫЙ СЦЕНАРИЙ:
+СЦЕНАРИЙ:
 {script}
 """
+POST_CACHE = {}
+
 async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
     delays = [5, 10, 15, 25]
     last_err = None
@@ -119,30 +120,17 @@ async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
                 await asyncio.sleep(delays[attempt])
     raise last_err
 
-async def call_gsheet(payload: dict) -> dict:
+async def save_to_sheet(payload: dict) -> str:
     if GSHEET_URL.startswith("http"):
         try:
+            safe_payload = {k: str(v)[:1400] for k, v in payload.items()}
             async with aiohttp.ClientSession() as session:
-                async with session.get(GSHEET_URL, params=payload, timeout=15) as resp:
-                    return await resp.json(content_type=None)
+                async with session.get(GSHEET_URL, params=safe_payload, timeout=15) as resp:
+                    data = await resp.json(content_type=None)
+                    return data.get("id", "SH-NEW")
         except Exception as e:
             logging.error(f"Sheet error: {e}")
-    return {}
-
-async def save_to_sheet(payload: dict) -> str:
-    safe_payload = {
-        "action": payload.get("action", ""),
-        "id": payload.get("id", ""),
-        "status": payload.get("status", ""),
-        "direction": payload.get("direction", ""),
-        "idea_source": payload.get("idea_source", ""),
-        "brief": str(payload.get("brief", ""))[:300],
-        "fact_used": "База SHARNOVA",
-        "script": str(payload.get("script", ""))[:1400],
-        "editor_status": payload.get("editor_status", "")
-    }
-    data = await call_gsheet(safe_payload)
-    return data.get("id", "SH-NEW") if data else "SH-LOCAL"
+    return "SH-LOCAL"
 
 async def generate_and_send(message: types.Message, prompt_items, source: str):
     status_msg = await message.answer("⏳ Команда SHARNOVA собирает сценарий...")
@@ -161,6 +149,7 @@ async def generate_and_send(message: types.Message, prompt_items, source: str):
             "direction": direction,
             "idea_source": source,
             "brief": str(prompt_items)[:300] if not isinstance(prompt_items, list) else "Голосовая идея",
+            "fact_used": "База SHARNOVA",
             "script": script,
             "editor_status": "Одобрено Главредом"
         })
@@ -176,18 +165,25 @@ async def generate_and_send(message: types.Message, prompt_items, source: str):
         await status_msg.edit_text(f"⚠️ Временный сбой API ({type(e).__name__}). Отправьте повторно через минуту.")
 
 async def fetch_one_radar_trend():
-    data = await call_gsheet({"action": "pull_radar"})
-    if data.get("status") == "ok":
-        return data
+    if not GSHEET_URL.startswith("http"):
+        return None
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(GSHEET_URL, params={"action": "pull_radar"}, timeout=15) as resp:
+                data = await resp.json(content_type=None)
+                if data.get("status") == "ok":
+                    return data
+    except Exception as e:
+        logging.error(f"Radar pull error: {e}")
     return None
 
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
     await message.answer(
         "🏭 Контент-завод SHARNOVA в строю.\n"
-        "• Отправьте голос или текст — соберу сценарий.\n"
-        "• /radar — взять свежий тренд из RADAR_INBOX.\n"
-        "• /stats SH-007 15400 72% 18 — записать аналитику в HOOK_LIBRARY."
+        "• Голосовое или текст — новый сценарий\n"
+        "• /radar — взять горячую тему из Радара\n"
+        "• /stats SH-008 15400 72% 18 — записать аналитику в HOOK_LIBRARY"
     )
 
 @dp.message(Command("radar"))
@@ -205,19 +201,19 @@ async def cmd_radar(message: types.Message):
 async def cmd_stats(message: types.Message):
     if ADMIN_ID and message.from_user.id != ADMIN_ID:
         return
-    parts = message.text.split()
+    parts = (message.text or "").split()
     if len(parts) < 5:
-        await message.answer("📊 Формат команды:\n/stats SH-007 15400 72% 18\n(ID ролика, просмотры, удержание на 3-й сек, лиды)")
+        await message.answer("Формат команды:\n/stats SH-008 15400 72% 18\n(ID ролика, просмотры, удержание 3-й сек, лиды)")
         return
     _, row_id, views, retention, leads = parts[:5]
-    await call_gsheet({
+    await save_to_sheet({
         "action": "save_stats",
         "id": row_id.upper(),
         "views": views,
         "retention": retention,
         "leads": leads
     })
-    await message.answer(f"📈 Метрики для {row_id.upper()} записаны в HOOK_LIBRARY:\n👁 Просмотры: {views} | ⏱ Удержание: {retention} | 🎯 Лиды: {leads}")
+    await message.answer(f"📊 Метрики для {row_id.upper()} записаны в HOOK_LIBRARY (просмотры: {views}, удержание: {retention}, лиды: {leads}).")
 
 @dp.message(F.voice | F.audio)
 async def handle_voice(message: types.Message):
@@ -240,49 +236,68 @@ async def handle_voice(message: types.Message):
         if tmp_path and os.path.exists(tmp_path):
             os.remove(tmp_path)
 
-@dp.message(F.text & ~F.text.startswith("/"))
+@dp.message(F.text)
 async def handle_text(message: types.Message):
     if ADMIN_ID and message.from_user.id != ADMIN_ID:
         return
-    await generate_and_send(message, message.text.strip(), "Текст в TG")
+    raw = message.text.replace("/new", "").strip()
+    if not raw or raw.startswith("/"):
+        return
+    await generate_and_send(message, raw, "Текст в TG")
 
-@dp.callback_query(F.data.startswith(("approve:", "reject:")))
-async def handle_approval(callback: types.CallbackQuery):
-    action, row_id = callback.data.split(":")
-    new_status = "Утверждено" if action == "approve" else "В_брак"
-    await save_to_sheet({"action": "update_status", "id": row_id, "status": new_status})
-    await callback.message.edit_reply_markup(reply_markup=None)
-    await callback.answer()
+@dp.callback_query(F.data.startswith(("approve:", "reject:", "publish:")))
+async def handle_callbacks(callback: types.CallbackQuery):
+    action, row_id = callback.data.split(":", 1)
 
     if action == "reject":
+        await save_to_sheet({"action": "update_status", "id": row_id, "status": "В_брак"})
+        await callback.message.edit_reply_markup(reply_markup=None)
+        await callback.answer()
         await callback.message.reply(f"🗑 {row_id}: отправлено в брак.")
         return
 
-    prod_msg = await callback.message.reply(f"📌 {row_id}: Утверждено! Готовлю текст для озвучки, видеопромпты и пост...")
+    if action == "publish":
+        post_text = POST_CACHE.get(row_id)
+        if not post_text and "3. ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ" in (callback.message.text or ""):
+            post_text = callback.message.text.split("3. ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ", 1)[1].strip()
+        if not post_text:
+            await callback.answer("Текст поста не найден, скопируйте вручную.", show_alert=True)
+            return
+        try:
+            await bot.send_message(chat_id=TARGET_CHANNEL, text=post_text)
+            await save_to_sheet({"action": "update_status", "id": row_id, "status": "Опубликовано"})
+            await callback.message.edit_reply_markup(reply_markup=None)
+            await callback.answer("Опубликовано!")
+            await callback.message.reply(f"✅ Пост {row_id} опубликован в {TARGET_CHANNEL}!")
+        except Exception as e:
+            await callback.answer(f"Ошибка публикации: проверьте права бота в {TARGET_CHANNEL} ({type(e).__name__})", show_alert=True)
+        return
+
+    await save_to_sheet({"action": "update_status", "id": row_id, "status": "Утверждено"})
+    await callback.message.edit_reply_markup(reply_markup=None)
+    await callback.answer()
+
+    prod_msg = await callback.message.reply(f"⏳ {row_id}: собираю озвучку, видеопромпты и пост...")
     try:
         script_text = callback.message.text or ""
-        pack = await ask_gemini(PRODUCTION_PROMPT.format(script=script_text))
+        raw_pack = await ask_gemini(PRODUCTION_PROMPT.format(script=script_text))
+
+        post_clean = ""
+        display_pack = raw_pack
+        if "===POST_START===" in raw_pack and "===POST_END===" in raw_pack:
+            before, rest = raw_pack.split("===POST_START===", 1)
+            post_clean, _ = rest.split("===POST_END===", 1)
+            post_clean = post_clean.strip()
+            POST_CACHE[row_id] = post_clean
+            display_pack = f"{before.strip()}\n\n3. ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ:\n\n{post_clean}"
+
         pub_kb = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text=f"📢 Опубликовать пост в {TARGET_CHANNEL}", callback_data=f"publish:{row_id}")
         ]])
-        await prod_msg.edit_text(f"🎥 Производственный пакет {row_id}:\n\n{pack[:3900]}", reply_markup=pub_kb)
+
+        await prod_msg.edit_text(f"🎥 Производственный пакет {row_id}:\n\n{display_pack[:3900]}", reply_markup=pub_kb)
     except Exception as e:
         await prod_msg.edit_text(f"📌 {row_id}: Утверждено, но не удалось собрать видеопакет ({type(e).__name__}).")
-
-@dp.callback_query(F.data.startswith("publish:"))
-async def handle_publish(callback: types.CallbackQuery):
-    _, row_id = callback.data.split(":")
-    full_text = callback.message.text or ""
-    marker = "ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ:"
-    post_text = full_text.split(marker, 1)[1].strip() if marker in full_text else full_text
-    try:
-        await bot.send_message(TARGET_CHANNEL, post_text)
-        await save_to_sheet({"action": "update_status", "id": row_id, "status": "Опубликовано"})
-        await callback.message.edit_reply_markup(reply_markup=None)
-        await callback.answer("✅ Опубликовано в канал!")
-        await callback.message.reply(f"📢 Пост по {row_id} опубликован в {TARGET_CHANNEL}, статус в таблице обновлён.")
-    except Exception as e:
-        await callback.answer(f"Ошибка публикации: {type(e).__name__}", show_alert=True)
 
 async def radar_watcher():
     while True:
@@ -292,7 +307,7 @@ async def radar_watcher():
         trend = await fetch_one_radar_trend()
         if trend:
             brief = f"Тренд из Радара ({trend.get('id')}): {trend.get('topic')}\nМетрики: {trend.get('metrics')}"
-            fake_msg = await bot.send_message(ADMIN_ID, f"📡 Поступил горячий тренд из Радара ({trend.get('id')})! Собираю сценарий...")
+            fake_msg = await bot.send_message(ADMIN_ID, f"📡 Поступил тренд из Радара ({trend.get('id')})! Собираю сценарий...")
             await generate_and_send(fake_msg, brief, f"Радар {trend.get('id')}")
 
 async def main():
