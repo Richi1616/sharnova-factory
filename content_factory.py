@@ -19,7 +19,7 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-MODELS = ["gemini-3.5-flash-lite", "gemini-4-hydrogen"]
+MODELS = ["gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash-lite"]
 
 LOCAL_FACTS = {
     "Метафизика": [
