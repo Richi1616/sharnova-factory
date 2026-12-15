@@ -65,13 +65,13 @@ async def ask_gemini(model_name: str, prompt: str) -> str:
 async def save_to_sheet(payload: dict) -> str:
     if GSHEET_URL.startswith("http"):
         try:
+            short_payload = {k: str(v)[:1500] for k, v in payload.items()}
             async with aiohttp.ClientSession() as session:
-                async with session.post(GSHEET_URL, json=payload, timeout=8) as resp:
-                    if "application/json" in resp.headers.get("Content-Type", ""):
-                        data = await resp.json()
-                        return data.get("id", "SH-NEW")
-        except Exception:
-            pass
+                async with session.get(GSHEET_URL, params=short_payload, timeout=12) as resp:
+                    data = await resp.json(content_type=None)
+                    return data.get("id", "SH-NEW")
+        except Exception as e:
+            logging.error(f"Sheet error: {e}")
     return "SH-LOCAL"
 
 @dp.message(Command("start"))
