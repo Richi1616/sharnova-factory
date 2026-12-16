@@ -6,8 +6,9 @@ import logging
 import aiohttp
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
 from google import genai
+from google.genai import types as genai_types
 
 logging.basicConfig(level=logging.INFO)
 
@@ -22,6 +23,7 @@ dp = Dispatcher()
 client = genai.Client(api_key=GEMINI_API_KEY)
 
 MODEL_NAME = "gemini-3.5-flash-lite"
+IMAGE_MODEL = "imagen-3.0-generate-002"
 
 FACTS_METAPHYSICS = """
 - [MET-01] С 2013 года (13 лет): Практикующий эксперт в китайской метафизике с 2013 года: Ба-цзы, фэн-шуй, Ци Мэнь Дунь Цзя, Сюань Кун Да Гуа и выбор дат.
@@ -89,7 +91,7 @@ PRODUCTION_PROMPT = """
 
 1. ТЕКСТ ДЛЯ ОЗВУЧКИ (TTS):
 Напиши ТОЛЬКО чистый текст для голосового движка единым абзацем.
-СТРОГИЙ ЗАПРЕТ: никаких звездочек (**), кавычек, скобок, тире, таймингов и списков! Только буквы, запятые и точки.
+СТРОГИЙ ЗАПРЕТ: никаких звездочек (**), эмодзи, кавычек, скобок, тире, таймингов и списков! Только буквы, запятые и точки.
 
 2. ПРОМПТЫ ДЛЯ ВИДЕО (ENGLISH, 9:16):
 Напиши 3 покадровых промпта на английском языке (по 3–5 сек). В конце каждого промпта пиши строго один раз: vertical 9:16, photorealistic, 4k.
@@ -97,13 +99,13 @@ PRODUCTION_PROMPT = """
 - Для Метафизики: современный интерьер, рабочий кабинет или план квартиры / 3D-персонажи Лошадь и Коза (только если они есть в сценарии), живая мимика, плавное движение камеры.
 
 ===POST_START===
-[Напиши сильный, логичный пост для Telegram @sekret_bazi и соцсетей БЕЗ звездочек (**):
-1. ХУК ПЕРВОЙ СТРОКИ: резкое утверждение, разрушение мифа или цена ошибки строго по теме поста.
-2. КОНТРАСТ И ПРАКТИКА (3 коротких абзаца с отступами): покажи, какую ошибку совершают 90% людей, объясни реальную механику через практику с 2013 года и дай 1 конкретный шаг, который читатель проверит у себя за 1 минуту.
-3. ПРИЗЫВ К ДЕЙСТВИЮ В КОММЕНТАРИЯХ (СТРОГО ПО ТЕМЕ ПОСТА!):
+[Напиши живой, визуально привлекательный пост для Telegram @sekret_bazi (до 850 символов, чтобы идеально помещался под картинкой-обложкой, БЕЗ звездочек **):
+1. ХУК ПЕРВОЙ СТРОКИ с цепляющим эмодзи (например 🔥, ⚡️, 🚨): резкое утверждение, разрушение мифа или цена ошибки строго по теме поста.
+2. КОНТРАСТ И ПРАКТИКА (2–3 коротких абзаца с отступами и аккуратными эмодзи ✨, 🧭, 📌 в начале смысловых акцентов): покажи, какую ошибку совершают 90% людей, объясни реальную механику через практику с 2013 года и дай 1 конкретный шаг проверки за 1 минуту.
+3. ПРИЗЫВ К ДЕЙСТВИЮ В КОММЕНТАРИЯХ (👇, 💬, СТРОГО ПО ТЕМЕ ПОСТА!):
 - НЕ смешивай разные инструменты (если пост про сектора дома или число Гуа — говори ТОЛЬКО про сектора дома/Гуа; не приплетай сюда календарь активаций, выбор дат или Ба-цзы!).
 - НИКОГДА не предлагай «забрать бесплатные активации или календарь в закрепе».
-- Предложи читателям написать кодовое слово или свою дату рождения / вопрос в комментариях под этим постом, чтобы узнать свой ориентир или получить разбор по теме поста, и подписаться на @sekret_bazi, чтобы не пропустить ответы и новые разборы.
+- Предложи читателям написать кодовое слово или свою дату рождения / вопрос в комментариях под этим постом, чтобы узнать свой ориентир по теме поста, и подписаться на @sekret_bazi, чтобы не пропустить ответ.
 4. 4 релевантных хэштега.
 ЗАПРЕЩЕННЫЕ СЛОВА: школа, курс, урок, обучение, ученики, гарантия результата.]
 ===POST_END===
@@ -112,6 +114,7 @@ PRODUCTION_PROMPT = """
 {script}
 """
 POST_CACHE = {}
+IMAGE_CACHE = {}
 
 async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
     delays = [5, 10, 15, 25]
@@ -128,6 +131,32 @@ async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
             if attempt < len(delays):
                 await asyncio.sleep(delays[attempt])
     raise last_err
+
+async def generate_cover_image(prompt_text: str) -> bytes | None:
+    try:
+        res = await asyncio.wait_for(
+            client.aio.models.generate_images(
+                model=IMAGE_MODEL,
+                prompt=prompt_text,
+                config=genai_types.GenerateImagesConfig(
+                    number_of_images=1,
+                    aspect_ratio="9:16",
+                    output_mime_type="image/jpeg",
+                )
+            ),
+            timeout=45.0
+        )
+        if res and res.generated_images:
+            return res.generated_images[0].image.image_bytes
+    except Exception as e:
+        logging.error(f"Image gen error: {e}")
+    return None
+
+def extract_first_video_prompt(text: str) -> str:
+    match = re.search(r"Prompt\s*1\s*:?\s*([^\n]+)", text, re.IGNORECASE)
+    if match:
+        return match.group(1).strip()
+    return "Modern stylish apartment interior, warm cinematic lighting, minimalist aesthetic, vertical 9:16, photorealistic, 4k"
 
 async def save_to_sheet(payload: dict) -> str:
     if GSHEET_URL.startswith("http"):
@@ -164,7 +193,7 @@ async def generate_and_send(message: types.Message, prompt_items, source: str):
         })
 
         kb = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="✅ В продакшн (+ ТЗ на видео)", callback_data=f"approve:{row_id}"),
+            InlineKeyboardButton(text="✅ В продакшн (+ ТЗ и обложка)", callback_data=f"approve:{row_id}"),
             InlineKeyboardButton(text="❌ В брак", callback_data=f"reject:{row_id}")
         ]])
 
@@ -223,7 +252,6 @@ async def cmd_stats(message: types.Message):
         "leads": leads
     })
     await message.answer(f"📊 Метрики для {row_id.upper()} записаны в HOOK_LIBRARY (просмотры: {views}, удержание: {retention}, лиды: {leads}).")
-
 @dp.message(F.voice | F.audio)
 async def handle_voice(message: types.Message):
     if ADMIN_ID and message.from_user.id != ADMIN_ID:
@@ -274,17 +302,28 @@ async def handle_callbacks(callback: types.CallbackQuery):
         return
 
     if action == "publish":
-        post_text = POST_CACHE.get(row_id) or extract_post_block(callback.message.text or "")
+        source_text = callback.message.caption or callback.message.text or ""
+        post_text = POST_CACHE.get(row_id) or extract_post_block(source_text)
         if not post_text:
             await callback.answer("Текст поста не найден, скопируйте вручную.", show_alert=True)
             return
         try:
             clean_post = post_text.replace("**", "").strip()
-            await bot.send_message(chat_id=TARGET_CHANNEL, text=clean_post)
+            img_bytes = IMAGE_CACHE.get(row_id)
+            if img_bytes and len(clean_post) <= 1020:
+                photo = BufferedInputFile(img_bytes, filename=f"{row_id}.jpg")
+                await bot.send_photo(chat_id=TARGET_CHANNEL, photo=photo, caption=clean_post)
+            elif img_bytes:
+                photo = BufferedInputFile(img_bytes, filename=f"{row_id}.jpg")
+                await bot.send_photo(chat_id=TARGET_CHANNEL, photo=photo)
+                await bot.send_message(chat_id=TARGET_CHANNEL, text=clean_post)
+            else:
+                await bot.send_message(chat_id=TARGET_CHANNEL, text=clean_post)
+
             await save_to_sheet({"action": "update_status", "id": row_id, "status": "Опубликовано"})
             await callback.message.edit_reply_markup(reply_markup=None)
             await callback.answer("Опубликовано!")
-            await callback.message.reply(f"✅ Пост {row_id} опубликован в {TARGET_CHANNEL}!")
+            await callback.message.reply(f"✅ Пост {row_id} с обложкой опубликован в {TARGET_CHANNEL}!")
         except Exception as e:
             await callback.answer(f"Ошибка публикации: {type(e).__name__}", show_alert=True)
         return
@@ -293,7 +332,7 @@ async def handle_callbacks(callback: types.CallbackQuery):
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.answer()
 
-    prod_msg = await callback.message.reply(f"⏳ {row_id}: собираю озвучку, видеопромпты и пост...")
+    prod_msg = await callback.message.reply(f"⏳ {row_id}: собираю озвучку, видеопромпты, обложку и пост...")
     try:
         script_text = callback.message.text or ""
         raw_pack = await ask_gemini(PRODUCTION_PROMPT.format(script=script_text))
@@ -307,13 +346,25 @@ async def handle_callbacks(callback: types.CallbackQuery):
             POST_CACHE[row_id] = post_clean
             display_pack = f"{before.strip()}\n\n3. ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ:\n\n{post_clean}"
 
+        cover_prompt = extract_first_video_prompt(display_pack)
+        img_bytes = await generate_cover_image(cover_prompt)
+        if img_bytes:
+            IMAGE_CACHE[row_id] = img_bytes
+
         pub_kb = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text=f"📢 Опубликовать пост в {TARGET_CHANNEL}", callback_data=f"publish:{row_id}")
         ]])
 
-        await prod_msg.edit_text(f"🎥 Производственный пакет {row_id}:\n\n{display_pack[:3900]}", reply_markup=pub_kb)
+        await prod_msg.delete()
+        if img_bytes:
+            photo = BufferedInputFile(img_bytes, filename=f"{row_id}.jpg")
+            await callback.message.reply_photo(
+                photo=photo,
+                caption=f"🖼 Обложка для {row_id} готова (она уйдёт в канал вместе с постом)."
+            )
+        await callback.message.reply(f"🎥 Производственный пакет {row_id}:\n\n{display_pack[:3900]}", reply_markup=pub_kb)
     except Exception as e:
-        await prod_msg.edit_text(f"📌 {row_id}: Утверждено, но не удалось собрать видеопакет ({type(e).__name__}).")
+        await prod_msg.edit_text(f"📌 {row_id}: Утверждено, но не удалось собрать пакет ({type(e).__name__}).")
 
 async def radar_watcher():
     while True:
