@@ -45,18 +45,16 @@ def get_env_any(*names: str, default: str = "") -> str:
     return default
 
 
-BOT_TOKEN = get_env_any("BOT_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_TOKEN", "TG_TOKEN", "TOKEN")
-GEMINI_API_KEY = get_env_any("GEMINI_API_KEY", "GOOGLE_API_KEY", "GENAI_API_KEY", "API_KEY")
-GSHEET_URL = get_env_any("GSHEET_URL", "GSHEET_WEBHOOK_URL", "GOOGLE_SHEET_URL", "WEBHOOK_URL")
-TARGET_CHANNEL = get_env_any("TARGET_CHANNEL", "CHANNEL_ID", "TELEGRAM_CHANNEL", default="@sekret_bazi")
-ALLOWED_USER_ID = get_env_any("ALLOWED_USER_ID", "ADMIN_ID", "OWNER_ID")
+BOT_TOKEN = get_env_any("FACTORY_BOT_TOKEN", "BOT_TOKEN", "TELEGRAM_BOT_TOKEN")
+GEMINI_API_KEY = get_env_any("GEMINI_API_KEY", "GOOGLE_API_KEY")
+GSHEET_URL = get_env_any("GSHEET_FACTORY_URL", "GSHEET_URL")
+TARGET_CHANNEL = get_env_any("TARGET_CHANNEL", "CHANNEL_ID", default="@sekret_bazi")
+ALLOWED_USER_ID = get_env_any("ADMIN_CHAT_ID", "ALLOWED_USER_ID", "ADMIN_ID")
 
 MODEL_NAME = "gemini-3.5-flash-lite"
 
 if not BOT_TOKEN or not GEMINI_API_KEY:
-    available_keys = [k for k in os.environ.keys() if not k.startswith("RAILWAY_")]
-    logger.error(f"Доступные переменные в Railway: {available_keys}")
-    raise RuntimeError("Не заданы BOT_TOKEN или GEMINI_API_KEY в переменных окружения!")
+    raise RuntimeError("Не заданы FACTORY_BOT_TOKEN или GEMINI_API_KEY в переменных окружения!")
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
@@ -205,6 +203,7 @@ async def generate_idea_by_category(message: types.Message, category: str = "any
     idea = await ask_gemini(IDEA_PROMPT + extra)
     await wait_msg.delete()
     await run_script_pipeline(message, idea)
+
 @dp.message(Command("start", "menu", "help"))
 async def cmd_start(message: types.Message):
     if not is_authorized(message.from_user.id):
