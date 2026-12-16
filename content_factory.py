@@ -32,7 +32,7 @@ FACTS_METAPHYSICS = """
 - [MET-07] 64 гексаграммы: В Сюань Кун Да Гуа дверь, кровать и стол соотносятся с 64 гексаграммами по точному градусу.
 - [MET-08] 18 раскладов (9 Ян + 9 Инь): В часовом Ци Мэнь используются 18 раскладов и 1080 вариантов карты.
 - [MET-09] 12 двухчасовок / сдвиг в 23:00: Час Крысы начинается в 23:00 по истинному солнечному времени.
-- [MET-11] 8 направлений (4 + 4): По числу Гуа в доме есть 4 благоприятных направления и 4 неблагоприятных (использовать для тем про стол, кровать, зеркало и планировку).
+- [MET-11] 8 направлений (4 + 4): По числу Гуа в доме есть 4 благоприятных направления и 4 неблагоприятных (использовать для тем про стол, кровать, зеркало, часы и планировку).
 """
 
 FACTS_AI = """
@@ -56,7 +56,7 @@ DIRECTOR_PROMPT = """
   * ЗАПРЕЩЕНО упоминать китайскую метафизику, фэн-шуй, Ба-цзы, Лошадь и Козу.
   * Визуал: эксперт у ноутбука, экран телефона с интерфейсом, крупные титры.
 - ЕСЛИ ТЕМА ПРО ФЭН-ШУЙ, БА-ЦЗЫ, ЦИ МЭНЬ, ДАТЫ ИЛИ ПРОГНОЗ -> Направление: Метафизика.
-  * Берешь ОДИН факт ТОЛЬКО из списка МЕТАФИЗИКА, который прямо относится к сути вопроса (например, про планировку, дверь, окно, зеркало или стол — число Гуа и 8 направлений, не путай сюда градусы компаса лопань!).
+  * Берешь ОДИН факт ТОЛЬКО из списка МЕТАФИЗИКА, который прямо относится к сути вопроса (например, про планировку, дверь, окно, зеркало, часы или стол — число Гуа и 8 направлений, не путай сюда градусы компаса лопань!).
   * Визуал: эксперт в кадре (практик с 2013 года), план комнаты/карта Ба-цзы, или персонажи Лошадь и Коза (только если тема про энергии года и прогнозы).
 
 БАЗА ИИ_ТЕХНОЛОГИИ:
@@ -107,6 +107,8 @@ PRODUCTION_PROMPT = """
 СЦЕНАРИЙ:
 {script}
 """
+import re
+
 POST_CACHE = {}
 
 async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
@@ -250,6 +252,14 @@ async def handle_text(message: types.Message):
         return
     await generate_and_send(message, raw, "Текст в TG")
 
+def extract_post_block(text: str) -> str:
+    if not text:
+        return ""
+    match = re.search(r"(?:^|\n)\s*3\.\s*[^\n]+\n+(.*)", text, re.DOTALL)
+    if match:
+        return match.group(1).replace("**", "").strip()
+    return ""
+
 @dp.callback_query(F.data.startswith(("approve:", "reject:", "publish:")))
 async def handle_callbacks(callback: types.CallbackQuery):
     action, row_id = callback.data.split(":", 1)
@@ -262,9 +272,7 @@ async def handle_callbacks(callback: types.CallbackQuery):
         return
 
     if action == "publish":
-        post_text = POST_CACHE.get(row_id)
-        if not post_text and "3. ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ:" in (callback.message.text or ""):
-            post_text = callback.message.text.split("3. ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ:", 1)[1].strip()
+        post_text = POST_CACHE.get(row_id) or extract_post_block(callback.message.text or "")
         if not post_text:
             await callback.answer("Текст поста не найден, скопируйте вручную.", show_alert=True)
             return
