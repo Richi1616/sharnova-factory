@@ -1,5 +1,6 @@
 import os
 import re
+import urllib.parse
 import tempfile
 import asyncio
 import logging
@@ -8,7 +9,6 @@ from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
 from google import genai
-from google.genai import types as genai_types
 
 logging.basicConfig(level=logging.INFO)
 
@@ -23,7 +23,6 @@ dp = Dispatcher()
 client = genai.Client(api_key=GEMINI_API_KEY)
 
 MODEL_NAME = "gemini-3.5-flash-lite"
-IMAGE_MODEL = "imagen-3.0-generate-002"
 
 FACTS_METAPHYSICS = """
 - [MET-01] С 2013 года (13 лет): Практикующий эксперт в китайской метафизике с 2013 года: Ба-цзы, фэн-шуй, Ци Мэнь Дунь Цзя, Сюань Кун Да Гуа и выбор дат.
@@ -133,30 +132,31 @@ async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
     raise last_err
 
 async def generate_cover_image(prompt_text: str) -> bytes | None:
-    try:
-        res = await asyncio.wait_for(
-            client.aio.models.generate_images(
-                model=IMAGE_MODEL,
-                prompt=prompt_text,
-                config=genai_types.GenerateImagesConfig(
-                    number_of_images=1,
-                    aspect_ratio="9:16",
-                    output_mime_type="image/jpeg",
-                )
-            ),
-            timeout=45.0
-        )
-        if res and res.generated_images:
-            return res.generated_images[0].image.image_bytes
-    except Exception as e:
-        logging.error(f"Image gen error: {e}")
+    clean_p = prompt_text.replace("vertical 9:16, photorealistic, 4k", "").strip(" ,.")
+    if not clean_p:
+        clean_p = "Modern minimalist apartment interior, warm natural sunlight, architectural aesthetics"
+    encoded = urllib.parse.quote(f"{clean_p}, editorial photography, warm lighting, high detail")
+    urls = [
+        f"https://pollinations.ai{encoded}?width=768&height=1344&model=flux&nologo=true",
+        "https://unsplash.com",
+    ]
+    async with aiohttp.ClientSession() as session:
+        for url in urls:
+            try:
+                async with session.get(url, timeout=35) as resp:
+                    if resp.status == 200:
+                        data = await resp.read()
+                        if len(data) > 5000:
+                            return data
+            except Exception as e:
+                logging.error(f"Image fetch error ({url[:35]}): {e}")
     return None
 
 def extract_first_video_prompt(text: str) -> str:
     match = re.search(r"Prompt\s*1\s*:?\s*([^\n]+)", text, re.IGNORECASE)
     if match:
         return match.group(1).strip()
-    return "Modern stylish apartment interior, warm cinematic lighting, minimalist aesthetic, vertical 9:16, photorealistic, 4k"
+    return "Modern stylish apartment interior, warm cinematic lighting, minimalist aesthetic"
 
 async def save_to_sheet(payload: dict) -> str:
     if GSHEET_URL.startswith("http"):
