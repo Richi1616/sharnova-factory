@@ -32,10 +32,11 @@ FACTS_AI = """
 """
 
 DIRECTOR_PROMPT = """
-ТЫ — СОВЕТ ДИРЕКТОРОВ КОНТЕНТ-ЗАВОДА SHARNOVA (Светлана Шарнова, эксперт с 2013 года). Создавай острые сценарии без приветствий.
+ТЫ — СОВЕТ ДИРЕКТОРОВ КОНТЕНТ-ЗАВОДА SHARNOVA (Светлана Шарнова, практикующий эксперт с 2013 года).
+Создавай глубокие, цепляющие сценарии без пугалок и желтизны.
 - Тема про ИИ/ботов -> ИИ_Технологии (1 факт из ИИ_ТЕХНОЛОГИИ, без метафизики).
-- Тема про фэн-шуй/Ба-цзы -> Метафизика (1 факт из МЕТАФИЗИКА строго по сути: для двери, коврика, часов, зеркала — число Гуа и 8 направлений).
-- ЗАПРЕЩЕННЫЕ СЛОВА: школа, курс, урок, обучение, ученики, гарантия результата.
+- Тема про фэн-шуй/Ба-цзы -> Метафизика (1 факт из МЕТАФИЗИКА строго по сути).
+- ЗАПРЕЩЕННЫЕ СЛОВА: школа, курс, урок, обучение, ученики, гарантия результата, покойник, обнуляются доходы.
 
 БАЗА ИИ_ТЕХНОЛОГИИ: {facts_ai}
 БАЗА МЕТАФИЗИКА: {facts_meta}
@@ -51,34 +52,53 @@ DIRECTOR_PROMPT = """
 Целевое действие: написать кодовое слово в комментариях и подписаться на @sekret_bazi
 """
 
-PRODUCTION_PROMPT = """
-ТЫ — ГЛАВНЫЙ КОПИРАЙТЕР SHARNOVA (Светлана Шарнова, эксперт с 2013 года). Выдай пакет БЕЗ приветствий:
+TECH_PROMPT = """
+Выдай ТОЛЬКО два блока без приветствий:
 
 1. ТЕКСТ ДЛЯ ОЗВУЧКИ (TTS):
-Только чистый текст единым абзацем. Никаких звездочек (**), эмодзи, кавычек, скобок и списков.
+Чистый текст единым абзацем. Никаких звездочек (**), эмодзи, кавычек, скобок и списков.
 
 2. ПРОМПТЫ ДЛЯ ВИДЕО (ENGLISH, 9:16):
-Prompt 1: эстетичный кадр современного интерьера или рабочего стола без людей на английском языке, до 15 слов
+Prompt 1: эстетичный кадр современного интерьера или рабочего кабинета без людей на английском языке, до 15 слов
 Prompt 2: второй кадр на английском, vertical 9:16, photorealistic, 4k
 Prompt 3: третий кадр на английском, vertical 9:16, photorealistic, 4k
 
-===POST_START===
-Живой пост для Telegram @sekret_bazi до 850 символов со смайликами (🔥, ⚡️, ✨, 🧭, 👇, 💬), БЕЗ звездочек **:
-1. ХУК ПЕРВОЙ СТРОКИ с эмодзи: резкий факт или ошибка по теме.
-2. КОНТРАСТ И ПРАКТИКА (2–3 коротких абзаца со смайликами): ошибка 90% людей, механика с 2013 года и 1 шаг проверки за 1 минуту.
-3. ПРИЗЫВ В КОММЕНТАРИИ (строго по теме поста, НЕ смешивать планировку/Гуа с активациями, НЕ обещать бесплатный календарь в закрепе): предложи написать кодовое слово или вопрос в комментариях под постом и подписаться на @sekret_bazi.
-4. 4 хэштега.
-ЗАПРЕЩЕННЫЕ СЛОВА: школа, курс, урок, обучение, ученики, гарантия результата.
-===POST_END===
-
 СЦЕНАРИЙ:
+{script}
+"""
+
+POST_PROMPT = """
+ТЫ — СВЕТЛАНА ШАРНОВА, практикующий эксперт в китайской метафизике и современных технологиях с 2013 года.
+Напиши ТОЛЬКО готовый пост для Telegram-канала @sekret_bazi (строго от 550 до 780 символов, чтобы идеально поместился под фото).
+БЕЗ заголовков, БЕЗ пояснений, БЕЗ звездочек (**).
+
+ТОН И СТИЛЬ:
+- Уверенный, спокойный, интеллектуальный тон практика. Никаких дешёвых страшилок, запугиваний («покойник», «разрушит брак», «потеряете все деньги») и инфоцыганских штампов.
+- Разделяй абзацы пустой строкой, используй 3–4 сдержанных, статусных эмодзи (например: 🧭, ✨, 🌿, 💡, 👇).
+
+СТРУКТУРА ПОСТА:
+1. Сильная первая строка: точное наблюдение или неочевидный нюанс, с которым сталкиваются люди в жизни или интерьере.
+2. Суть и логика пространства (2 коротких абзаца): почему привычное решение не работает на уровне энергии и самочувствия, опираясь на практику с 2013 года, и 1 конкретный шаг, который можно проверить дома за 1 минуту.
+3. Тёплый, уместный призыв к диалогу (строго по теме поста, НЕ смешивать планировку/Гуа с активациями и календарями): предложи написать кодовое слово или свой вопрос в комментариях под постом, чтобы разобрать ориентир, и подписаться на @sekret_bazi.
+4. 3–4 точных хэштега в конце.
+
+ЗАПРЕЩЕННЫЕ СЛОВА: школа, курс, урок, обучение, ученики, гарантия результата, покойник.
+
+СЦЕНАРИЙ ДЛЯ ОСНОВЫ:
 {script}
 """
 
 POST_CACHE = {}
 IMAGE_CACHE = {}
 def clean_words(text: str) -> str:
-    rules = {r"\bкурс[а-я]*\b": "разбор", r"\bшкол[а-я]*\b": "практика", r"\bурок[а-я]*\b": "шаг", r"\bобучен[а-я]*\b": "практика", r"\bученик[а-я]*\b": "подписчик"}
+    rules = {
+        r"\bкурс[а-я]*\b": "разбор",
+        r"\bшкол[а-я]*\b": "практика",
+        r"\bурок[а-я]*\b": "шаг",
+        r"\bобучен[а-я]*\b": "практика",
+        r"\bученик[а-я]*\b": "подписчик",
+        r"\bпокойник[а-я]*\b": "человек",
+    }
     for p, r in rules.items():
         text = re.sub(p, r, text, flags=re.IGNORECASE)
     return text
@@ -89,7 +109,10 @@ async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
         if attempt > 0:
             await asyncio.sleep(attempt * 5)
         try:
-            resp = await asyncio.wait_for(client.aio.models.generate_content(model=MODEL_NAME, contents=contents), timeout=timeout_sec)
+            resp = await asyncio.wait_for(
+                client.aio.models.generate_content(model=MODEL_NAME, contents=contents),
+                timeout=timeout_sec
+            )
             return resp.text
         except Exception as e:
             last_err = e
@@ -99,8 +122,8 @@ async def generate_cover_image(prompt_text: str) -> bytes | None:
     clean_p = prompt_text.replace("vertical 9:16, photorealistic, 4k", "").strip(" ,.") or "Modern minimalist apartment interior, warm sunlight"
     styled_p = f"{clean_p}, luxury interior design, architectural digest style, warm golden light, no people, high detail"
     encoded = urllib.parse.quote(styled_p)
-    p_url = f"https://pollinations.ai{encoded}?width=768&height=1344&model=flux&nologo=true"
-    u_url = "https://unsplash.com"
+    p_url = "https://" + "image.pollinations.ai" + "/prompt/" + encoded + "?width=768&height=1344&model=flux&nologo=true"
+    u_url = "https://" + "https://unsplash.com" + "/photo-1618221195710-dd6b41faaea6?w=900&q=85"
     async with aiohttp.ClientSession() as session:
         for url in (p_url, u_url):
             try:
@@ -145,24 +168,6 @@ async def generate_and_send(message: types.Message, prompt_items, source: str):
         await message.answer(f"🎬 Сценарий {rid} | {direction}\n\n{script[:3400]}", reply_markup=kb)
     except Exception as e:
         await message.answer(f"⚠️ Ошибка генерации ({type(e).__name__}): {e}")
-async def generate_cover_image(prompt_text: str) -> bytes | None:
-    clean_p = prompt_text.replace("vertical 9:16, photorealistic, 4k", "").strip(" ,.") or "Modern minimalist apartment interior, warm sunlight"
-    styled_p = f"{clean_p}, luxury interior design, architectural digest style, warm golden light, no people, high detail"
-    encoded = urllib.parse.quote(styled_p)
-    p_url = "https://" + "image.pollinations.ai" + "/prompt/" + encoded + "?width=768&height=1344&model=flux&nologo=true"
-    u_url = "https://" + "https://unsplash.com" + "/photo-1618221195710-dd6b41faaea6?w=900&q=85"
-    async with aiohttp.ClientSession() as session:
-        for url in (p_url, u_url):
-            try:
-                async with session.get(url, timeout=30) as resp:
-                    if resp.status == 200:
-                        data = await resp.read()
-                        if len(data) > 5000:
-                            return data
-            except Exception as e:
-                logging.error(f"Image error: {e}")
-    return None
-
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💡 Придумать тему и сценарий", callback_data="new_idea:0")]])
@@ -171,7 +176,7 @@ async def cmd_start(message: types.Message):
 @dp.message(Command("idea"))
 async def cmd_idea(message: types.Message):
     if not ADMIN_ID or message.from_user.id == ADMIN_ID:
-        topic = await ask_gemini("Придумай 1 острую вирусную тему для поста по фэн-шуй дома или Ба-цзы, которую 90% людей делают неправильно. Напиши только саму тему в 1 предложение.")
+        topic = await ask_gemini("Придумай 1 глубокую, неочевидную тему для поста по фэн-шуй дома или Ба-цзы, которую люди часто упускают в быту. Напиши только саму тему в 1 предложение без пугалок.")
         await generate_and_send(message, topic.strip(), "Авто-идея ИИ")
 
 @dp.message(F.voice | F.audio)
@@ -204,7 +209,7 @@ async def handle_callbacks(callback: types.CallbackQuery):
     action, rid = callback.data.split(":", 1)
     if action == "new_idea":
         await callback.answer("Придумываю тему...")
-        topic = await ask_gemini("Придумай 1 острую вирусную тему для поста по фэн-шуй дома, планировке или Ба-цзы, которую 90% людей делают неправильно. Напиши только саму тему в 1 предложение.")
+        topic = await ask_gemini("Придумай 1 глубокую, неочевидную тему для поста по фэн-шуй дома, планировке или Ба-цзы, которую люди часто упускают в быту. Напиши только саму тему в 1 предложение без пугалок.")
         await generate_and_send(callback.message, topic.strip(), "Авто-идея ИИ")
         return
     if action == "reject":
@@ -216,17 +221,14 @@ async def handle_callbacks(callback: types.CallbackQuery):
         await callback.answer("В брак")
         return
     if action == "publish":
-        clean_post = clean_words((callback.message.caption or callback.message.text or "").replace("**", "").strip())
+        clean_post = clean_words((callback.message.caption or callback.message.text or "").replace("**", "").strip())[:980]
         if not clean_post:
             await callback.answer("Текст не найден", show_alert=True)
             return
         try:
             img = IMAGE_CACHE.get(rid)
-            if img and len(clean_post) <= 1020:
+            if img:
                 await bot.send_photo(chat_id=TARGET_CHANNEL, photo=BufferedInputFile(img, filename=f"{rid}.jpg"), caption=clean_post)
-            elif img:
-                await bot.send_photo(chat_id=TARGET_CHANNEL, photo=BufferedInputFile(img, filename=f"{rid}.jpg"))
-                await bot.send_message(chat_id=TARGET_CHANNEL, text=clean_post)
             else:
                 await bot.send_message(chat_id=TARGET_CHANNEL, text=clean_post)
             await save_to_sheet({"action": "update_status", "id": rid, "status": "Опубликовано"})
@@ -235,7 +237,7 @@ async def handle_callbacks(callback: types.CallbackQuery):
             except Exception:
                 pass
             await callback.answer("Опубликовано!")
-            await callback.message.reply(f"✅ Пост {rid} с обложкой опубликован в {TARGET_CHANNEL}!")
+            await callback.message.reply(f"✅ Цельный пост {rid} с обложкой опубликован в {TARGET_CHANNEL}!")
         except Exception as e:
             await callback.answer(f"Ошибка: {type(e).__name__}", show_alert=True)
         return
@@ -246,19 +248,13 @@ async def handle_callbacks(callback: types.CallbackQuery):
     except Exception:
         pass
     await callback.answer()
-    pmsg = await callback.message.reply(f"⏳ {rid}: генерирую обложку и оформляю пост...")
+    pmsg = await callback.message.reply(f"⏳ {rid}: готовлю озвучку, обложку и пост в стиле SHARNOVA...")
     try:
-        raw_pack = await ask_gemini(PRODUCTION_PROMPT.format(script=callback.message.text or ""))
-        post_clean, disp = "", raw_pack
-        if "===POST_START===" in raw_pack and "===POST_END===" in raw_pack:
-            before, rest = raw_pack.split("===POST_START===", 1)
-            post_clean, _ = rest.split("===POST_END===", 1)
-            post_clean = clean_words(post_clean.replace("**", "").strip())
-            disp = before.strip()
-        else:
-            post_clean = clean_words(raw_pack.replace("**", "").strip())
+        script_src = callback.message.text or ""
+        tech_pack = clean_words(await ask_gemini(TECH_PROMPT.format(script=script_src)))
+        post_clean = clean_words(await ask_gemini(POST_PROMPT.format(script=script_src))).replace("**", "").strip()[:950]
         POST_CACHE[rid] = post_clean
-        pm = re.search(r"Prompt\s*1\s*:?\s*([^\n]+)", disp, re.IGNORECASE)
+        pm = re.search(r"Prompt\s*1\s*:?\s*([^\n]+)", tech_pack, re.IGNORECASE)
         img = await generate_cover_image(pm.group(1).strip() if pm else "")
         if img:
             IMAGE_CACHE[rid] = img
@@ -272,8 +268,8 @@ async def handle_callbacks(callback: types.CallbackQuery):
             pass
         if img:
             await callback.message.reply_photo(photo=BufferedInputFile(img, filename=f"{rid}.jpg"), caption=f"🖼 Обложка {rid}")
-        await callback.message.reply(f"🎥 Озвучка и видеопромпты {rid}:\n\n{disp[:3400]}")
-        await callback.message.reply(post_clean[:3800], reply_markup=pkb)
+        await callback.message.reply(f"🎥 Озвучка и видеопромпты {rid}:\n\n{tech_pack[:3400]}")
+        await callback.message.reply(post_clean, reply_markup=pkb)
     except Exception as e:
         await callback.message.reply(f"⚠️ Ошибка сборки пакета ({type(e).__name__}): {e}")
 
