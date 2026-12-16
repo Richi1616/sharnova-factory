@@ -84,7 +84,7 @@ def clean_words(text: str) -> str:
 
 async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
     last_err = None
-    for d in:
+    for d in [0, 5, 10]:
         if d:
             await asyncio.sleep(d)
         try:
