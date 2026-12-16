@@ -1,17 +1,10 @@
-import os
-import re
-import urllib.parse
-import tempfile
-import asyncio
-import logging
-import aiohttp
+import os, re, urllib.parse, tempfile, asyncio, logging, aiohttp
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
 from google import genai
 
 logging.basicConfig(level=logging.INFO)
-
 BOT_TOKEN = os.getenv("FACTORY_BOT_TOKEN")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GSHEET_URL = os.getenv("GSHEET_FACTORY_URL", "").strip()
@@ -23,12 +16,11 @@ dp = Dispatcher()
 client = genai.Client(api_key=GEMINI_API_KEY)
 MODEL_NAME = "gemini-3.5-flash-lite"
 
-FACTS_METAPHYSICS = """
-- [MET-01] С 2013 года (13 лет): Практикующий эксперт в китайской метафизике с 2013 года: Ба-цзы, фэн-шуй, Ци Мэнь Дунь Цзя, Сюань Кун Да Гуа и выбор дат.
-- [MET-02] 24 направления по 15°: Компас лопань делит круг на 24 горы по 15 градусов каждая (ТОЛЬКО для замеров компасом и градусов двери).
-- [MET-03] 180 лет / 9 периодов по 20 лет: С 2024 по 2043 год идет 9-й период Огня, карту дома в Летящих звездах строят заново.
-- [MET-04] 8 иероглифов (4 столпа): Карта рождения Ба-цзы состоит из 8 иероглифов. Животное года — всего 1 из 8 позиций.
-- [MET-06] 3 слоя / 9 дворцов: В каждом из 9 дворцов оцениваются 3 звезды: периода, горная и водная.
+FACTS_META = """
+- [MET-01] С 2013 года (13 лет): Практикующий эксперт в китайской метафизике с 2013 года: Ба-цзы, фэн-шуй, Ци Мэнь Дунь Цзя, Сюань Кун Да Гуа.
+- [MET-02] 24 направления по 15°: Компас лопань делит круг на 24 горы по 15 градусов (ТОЛЬКО для замеров компасом и градусов двери).
+- [MET-03] 180 лет / 9 периодов по 20 лет: С 2024 по 2043 год идет 9-й период Огня.
+- [MET-04] 8 иероглифов (4 столпа): Карта рождения Ба-цзы состоит из 8 иероглифов.
 - [MET-11] 8 направлений (4 + 4): По числу Гуа в доме есть 4 благоприятных направления и 4 неблагоприятных (для тем про стол, кровать, зеркало, часы, коврик, дверь и планировку).
 """
 
@@ -36,13 +28,11 @@ FACTS_AI = """
 - [AI-01] 4 языка / хостинг $0: Telegram-бот BaZiNatal строит карту Ба-цзы на 4 языках на бесплатном сервере.
 - [AI-02] Просмотры в 5–10 раз выше подписчиков: Радар трендов отбирает ролики с ростом в 5–10 раз выше базы.
 - [AI-04] До $10–15 в месяц: Инфраструктура ИИ-агентов проектируется с потолком расходов на API до $10–15 в месяц.
-- [AI-05] 35 ролей / 1 управляющий: Архитектура SHARNOVA AI разделена на 35 узких ролей под управлением главного координатора.
+- [AI-05] 35 ролей / 1 управляющий: Архитектура SHARNOVA AI разделена на 35 узких ролей под управлением координатора.
 """
 
 DIRECTOR_PROMPT = """
-ТЫ — СОВЕТ ДИРЕКТОРОВ КОНТЕНТ-ЗАВОДА SHARNOVA (владелец — Светлана Шарнова, эксперт с 2013 года).
-Создавай острые сценарии без приветствий.
-ПРАВИЛА:
+ТЫ — СОВЕТ ДИРЕКТОРОВ КОНТЕНТ-ЗАВОДА SHARNOVA (Светлана Шарнова, эксперт с 2013 года). Создавай острые сценарии без приветствий.
 - Тема про ИИ/ботов -> ИИ_Технологии (1 факт из ИИ_ТЕХНОЛОГИИ, без метафизики).
 - Тема про фэн-шуй/Ба-цзы -> Метафизика (1 факт из МЕТАФИЗИКА строго по сути: для двери, коврика, часов, зеркала — число Гуа и 8 направлений).
 - ЗАПРЕЩЕННЫЕ СЛОВА: школа, курс, урок, обучение, ученики, гарантия результата.
@@ -85,35 +75,32 @@ Prompt 3: [третий кадр на английском, vertical 9:16, photo
 {script}
 """
 
-POST_CACHE = {}
-IMAGE_CACHE = {}
+POST_CACHE, IMAGE_CACHE = {}, {}
+def clean_words(text: str) -> str:
+    rules = {r"\bкурс[а-я]*\b": "разбор", r"\bшкол[а-я]*\b": "практика", r"\bурок[а-я]*\b": "шаг", r"\bобучен[а-я]*\b": "практика", r"\bученик[а-я]*\b": "подписчик"}
+    for p, r in rules.items():
+        text = re.sub(p, r, text, flags=re.IGNORECASE)
+    return text
+
 async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
-    delays = [5, 10, 15]
     last_err = None
-    for attempt in range(len(delays) + 1):
+    for d in:
+        if d:
+            await asyncio.sleep(d)
         try:
-            resp = await asyncio.wait_for(
-                client.aio.models.generate_content(model=MODEL_NAME, contents=contents),
-                timeout=timeout_sec
-            )
+            resp = await asyncio.wait_for(client.aio.models.generate_content(model=MODEL_NAME, contents=contents), timeout=timeout_sec)
             return resp.text
         except Exception as e:
             last_err = e
-            if attempt < len(delays):
-                await asyncio.sleep(delays[attempt])
     raise last_err
 
 async def generate_cover_image(prompt_text: str) -> bytes | None:
-    clean_p = prompt_text.replace("vertical 9:16, photorealistic, 4k", "").strip(" ,.")
-    if not clean_p:
-        clean_p = "Modern stylish apartment entrance hall, warm natural sunlight, interior design"
+    clean_p = prompt_text.replace("vertical 9:16, photorealistic, 4k", "").strip(" ,.") or "Modern stylish apartment interior, warm natural sunlight"
     encoded = urllib.parse.quote(clean_p)
-    urls = [
-        "https://pollinations.ai" + encoded + "?width=768&height=1344&model=flux&nologo=true",
-        "https://unsplash.com",
-    ]
+    p_url = "https://pollinations.ai" + "/prompt/" + encoded + "?width=768&height=1344&model=flux&nologo=true"
+    u_url = "https://unsplash.com" + "/photo-1600585154340-be6161a56a0c?w=900&q=80"
     async with aiohttp.ClientSession() as session:
-        for url in urls:
+        for url in [p_url, u_url]:
             try:
                 async with session.get(url, timeout=30) as resp:
                     if resp.status == 200:
@@ -121,60 +108,51 @@ async def generate_cover_image(prompt_text: str) -> bytes | None:
                         if len(data) > 5000:
                             return data
             except Exception as e:
-                logging.error(f"Image fetch error: {e}")
+                logging.error(f"Image error: {e}")
     return None
-
-def extract_first_video_prompt(text: str) -> str:
-    match = re.search(r"Prompt\s*1\s*:?\s*([^\n]+)", text, re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    return "Modern stylish apartment interior, warm cinematic lighting"
 
 async def save_to_sheet(payload: dict) -> str:
     if GSHEET_URL.startswith("http"):
         try:
-            safe_payload = {k: str(v)[:1400] for k, v in payload.items()}
+            safe = {k: str(v)[:1400] for k, v in payload.items()}
             async with aiohttp.ClientSession() as session:
-                async with session.get(GSHEET_URL, params=safe_payload, timeout=15) as resp:
+                async with session.get(GSHEET_URL, params=safe, timeout=15) as resp:
                     data = await resp.json(content_type=None)
-                    return data.get("id", "SH-NEW")
+                    cid = re.sub(r"[^A-Za-z0-9\-_]", "", str(data.get("id", "SH-NEW")).strip())
+                    return cid[:20] or "SH-NEW"
         except Exception as e:
             logging.error(f"Sheet error: {e}")
     return "SH-LOCAL"
 
 async def generate_and_send(message: types.Message, prompt_items, source: str):
-    status_msg = await message.answer("⏳ Команда SHARNOVA собирает сценарий...")
+    st = await message.answer("⏳ Команда SHARNOVA собирает сценарий...")
     try:
-        full_prompt = DIRECTOR_PROMPT.format(facts_ai=FACTS_AI, facts_meta=FACTS_METAPHYSICS)
-        contents = prompt_items + [full_prompt] if isinstance(prompt_items, list) else f"{full_prompt}\n\nЗАДАЧА:\n{prompt_items}"
-        script = await ask_gemini(contents)
+        fp = DIRECTOR_PROMPT.format(facts_ai=FACTS_AI, facts_meta=FACTS_META)
+        contents = prompt_items + [fp] if isinstance(prompt_items, list) else f"{fp}\n\nЗАДАЧА:\n{prompt_items}"
+        script = clean_words(await ask_gemini(contents))
         direction = "ИИ_Технологии" if "Направление: ИИ_Технологии" in script else "Метафизика"
-        row_id = await save_to_sheet({
-            "action": "save_script", "direction": direction, "idea_source": source,
-            "brief": str(prompt_items)[:300] if not isinstance(prompt_items, list) else "Голос",
-            "fact_used": "База SHARNOVA", "script": script, "editor_status": "Одобрено Главредом"
-        })
+        rid = await save_to_sheet({"action": "save_script", "direction": direction, "idea_source": source, "brief": str(prompt_items)[:300] if not isinstance(prompt_items, list) else "Голос", "fact_used": "SHARNOVA", "script": script, "editor_status": "Одобрено Главредом"})
         kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="✅ В продакшн (+ обложка)", callback_data=f"approve:{row_id}"),
-             InlineKeyboardButton(text="❌ В брак", callback_data=f"reject:{row_id}")],
+            [InlineKeyboardButton(text="✅ В продакшн (+ обложка)", callback_data=f"approve:{rid}"), InlineKeyboardButton(text="❌ В брак", callback_data=f"reject:{rid}")],
             [InlineKeyboardButton(text="💡 Новая идея от ИИ", callback_data="new_idea:0")]
         ])
-        await status_msg.delete()
-        await message.answer(f"🎬 Сценарий {row_id} | {direction}\n\n{script[:3800]}", reply_markup=kb)
+        try:
+            await st.delete()
+        except Exception:
+            pass
+        await message.answer(f"🎬 Сценарий {rid} | {direction}\n\n{script[:3400]}", reply_markup=kb)
     except Exception as e:
-        await status_msg.edit_text(f"⚠️ Сбой API ({type(e).__name__}). Попробуйте ещё раз.")
-
+        await message.answer(f"⚠️ Ошибка генерации ({type(e).__name__}): {e}")
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💡 Придумать тему и сценарий", callback_data="new_idea:0")]])
-    await message.answer("🏭 Контент-завод SHARNOVA готов. Напишите тему, отправьте голос или нажмите кнопку ниже:", reply_markup=kb)
+    await message.answer("🏭 Контент-завод SHARNOVA готов. Напишите тему, отправьте голос или нажмите кнопку:", reply_markup=kb)
 
 @dp.message(Command("idea"))
 async def cmd_idea(message: types.Message):
-    if ADMIN_ID and message.from_user.id != ADMIN_ID:
-        return
-    topic = await ask_gemini("Придумай 1 острую вирусную тему для поста/ролика по фэн-шуй квартиры или Ба-цзы, которую люди часто делают неправильно. Напиши только саму тему в 1 предложение.")
-    await generate_and_send(message, topic.strip(), "Авто-идея ИИ")
+    if not ADMIN_ID or message.from_user.id == ADMIN_ID:
+        topic = await ask_gemini("Придумай 1 острую вирусную тему для поста по фэн-шуй дома или Ба-цзы, которую 90% людей делают неправильно. Напиши только саму тему в 1 предложение.")
+        await generate_and_send(message, topic.strip(), "Авто-идея ИИ")
 
 @dp.message(F.voice | F.audio)
 async def handle_voice(message: types.Message):
@@ -182,12 +160,11 @@ async def handle_voice(message: types.Message):
         return
     tmp_path = None
     try:
-        file_obj = message.voice or message.audio
         with tempfile.NamedTemporaryFile(delete=False, suffix=".ogg") as tmp:
             tmp_path = tmp.name
-        await bot.download(file_obj, destination=tmp_path)
-        uploaded = await asyncio.wait_for(client.aio.files.upload(file=tmp_path, config={"mime_type": "audio/ogg"}), timeout=30.0)
-        await generate_and_send(message, [uploaded, "Создай сценарий по теме из голосового."], "Голос в TG")
+        await bot.download(message.voice or message.audio, destination=tmp_path)
+        up = await asyncio.wait_for(client.aio.files.upload(file=tmp_path, config={"mime_type": "audio/ogg"}), timeout=30.0)
+        await generate_and_send(message, [up, "Создай сценарий по теме из голосового."], "Голос в TG")
     except Exception as e:
         await message.answer(f"⚠️ Ошибка голоса ({type(e).__name__}).")
     finally:
@@ -202,72 +179,82 @@ async def handle_text(message: types.Message):
     if raw and not raw.startswith("/"):
         await generate_and_send(message, raw, "Текст в TG")
 
-def extract_post_block(text: str) -> str:
-    match = re.search(r"(?:^|\n)\s*3\.\s*[^\n]+\n+(.*)", text or "", re.DOTALL)
-    return match.group(1).replace("**", "").strip() if match else ""
-
 @dp.callback_query(F.data.startswith(("approve:", "reject:", "publish:", "new_idea:")))
 async def handle_callbacks(callback: types.CallbackQuery):
-    action, row_id = callback.data.split(":", 1)
+    action, rid = callback.data.split(":", 1)
     if action == "new_idea":
-        await callback.answer()
+        await callback.answer("Придумываю тему...")
         topic = await ask_gemini("Придумай 1 острую вирусную тему для поста по фэн-шуй дома, планировке или Ба-цзы, которую 90% людей делают неправильно. Напиши только саму тему в 1 предложение.")
         await generate_and_send(callback.message, topic.strip(), "Авто-идея ИИ")
         return
     if action == "reject":
-        await save_to_sheet({"action": "update_status", "id": row_id, "status": "В_брак"})
-        await callback.message.edit_reply_markup(reply_markup=None)
+        await save_to_sheet({"action": "update_status", "id": rid, "status": "В_брак"})
+        try:
+            await callback.message.edit_reply_markup(reply_markup=None)
+        except Exception:
+            pass
         await callback.answer("В брак")
         return
     if action == "publish":
-        post_text = POST_CACHE.get(row_id) or extract_post_block(callback.message.caption or callback.message.text or "")
+        m = re.search(r"(?:^|\n)\s*3\.\s*[^\n]+\n+(.*)", callback.message.caption or callback.message.text or "", re.DOTALL)
+        post_text = POST_CACHE.get(rid) or (m.group(1).replace("**", "").strip() if m else "")
         if not post_text:
             await callback.answer("Текст не найден", show_alert=True)
             return
         try:
-            clean_post = post_text.replace("**", "").strip()
-            img_bytes = IMAGE_CACHE.get(row_id)
-            if img_bytes and len(clean_post) <= 1020:
-                await bot.send_photo(chat_id=TARGET_CHANNEL, photo=BufferedInputFile(img_bytes, filename=f"{row_id}.jpg"), caption=clean_post)
-            elif img_bytes:
-                await bot.send_photo(chat_id=TARGET_CHANNEL, photo=BufferedInputFile(img_bytes, filename=f"{row_id}.jpg"))
+            clean_post = clean_words(post_text.replace("**", "").strip())
+            img = IMAGE_CACHE.get(rid)
+            if img and len(clean_post) <= 1020:
+                await bot.send_photo(chat_id=TARGET_CHANNEL, photo=BufferedInputFile(img, filename=f"{rid}.jpg"), caption=clean_post)
+            elif img:
+                await bot.send_photo(chat_id=TARGET_CHANNEL, photo=BufferedInputFile(img, filename=f"{rid}.jpg"))
                 await bot.send_message(chat_id=TARGET_CHANNEL, text=clean_post)
             else:
                 await bot.send_message(chat_id=TARGET_CHANNEL, text=clean_post)
-            await save_to_sheet({"action": "update_status", "id": row_id, "status": "Опубликовано"})
-            await callback.message.edit_reply_markup(reply_markup=None)
+            await save_to_sheet({"action": "update_status", "id": rid, "status": "Опубликовано"})
+            try:
+                await callback.message.edit_reply_markup(reply_markup=None)
+            except Exception:
+                pass
             await callback.answer("Опубликовано!")
-            await callback.message.reply(f"✅ Пост {row_id} с обложкой опубликован в {TARGET_CHANNEL}!")
+            await callback.message.reply(f"✅ Пост {rid} с обложкой опубликован в {TARGET_CHANNEL}!")
         except Exception as e:
             await callback.answer(f"Ошибка: {type(e).__name__}", show_alert=True)
         return
 
-    await save_to_sheet({"action": "update_status", "id": row_id, "status": "Утверждено"})
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await save_to_sheet({"action": "update_status", "id": rid, "status": "Утверждено"})
+    try:
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
     await callback.answer()
-    prod_msg = await callback.message.reply(f"⏳ {row_id}: генерирую обложку и оформляю пост...")
+    pmsg = await callback.message.reply(f"⏳ {rid}: генерирую обложку и оформляю пост...")
     try:
         raw_pack = await ask_gemini(PRODUCTION_PROMPT.format(script=callback.message.text or ""))
-        post_clean, display_pack = "", raw_pack
+        post_clean, disp = "", raw_pack
         if "===POST_START===" in raw_pack and "===POST_END===" in raw_pack:
             before, rest = raw_pack.split("===POST_START===", 1)
             post_clean, _ = rest.split("===POST_END===", 1)
-            post_clean = post_clean.replace("**", "").strip()
-            POST_CACHE[row_id] = post_clean
-            display_pack = f"{before.strip()}\n\n3. ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ:\n\n{post_clean}"
-        img_bytes = await generate_cover_image(extract_first_video_prompt(display_pack))
-        if img_bytes:
-            IMAGE_CACHE[row_id] = img_bytes
-        pub_kb = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text=f"📢 Опубликовать в {TARGET_CHANNEL}", callback_data=f"publish:{row_id}"),
-            InlineKeyboardButton(text="💡 Новая идея", callback_data="new_idea:0")
-        ]])
-        await prod_msg.delete()
-        if img_bytes:
-            await callback.message.reply_photo(photo=BufferedInputFile(img_bytes, filename=f"{row_id}.jpg"), caption=f"🖼 Обложка {row_id}")
-        await callback.message.reply(f"🎥 Пакет {row_id}:\n\n{display_pack[:3900]}", reply_markup=pub_kb)
+            post_clean = clean_words(post_clean.replace("**", "").strip())
+            POST_CACHE[rid] = post_clean
+            disp = f"{before.strip()}\n\n3. ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ:\n\n{post_clean}"
+        pm = re.search(r"Prompt\s*1\s*:?\s*([^\n]+)", disp, re.IGNORECASE)
+        img = await generate_cover_image(pm.group(1).strip() if pm else "")
+        if img:
+            IMAGE_CACHE[rid] = img
+        pkb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=f"📢 Опубликовать в {TARGET_CHANNEL}", callback_data=f"publish:{rid}")],
+            [InlineKeyboardButton(text="💡 Новая идея", callback_data="new_idea:0")]
+        ])
+        try:
+            await pmsg.delete()
+        except Exception:
+            pass
+        if img:
+            await callback.message.reply_photo(photo=BufferedInputFile(img, filename=f"{rid}.jpg"), caption=f"🖼 Обложка {rid}")
+        await callback.message.reply(f"🎥 Пакет {rid}:\n\n{disp[:3400]}", reply_markup=pkb)
     except Exception as e:
-        await prod_msg.edit_text(f"⚠️ Ошибка сборки пакета ({type(e).__name__}).")
+        await callback.message.reply(f"⚠️ Ошибка сборки пакета ({type(e).__name__}): {e}")
 
 async def main():
     await dp.start_polling(bot)
