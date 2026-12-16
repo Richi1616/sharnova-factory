@@ -1,280 +1,312 @@
-import os, re, urllib.parse, tempfile, asyncio, logging, aiohttp
-from aiogram import Bot, Dispatcher, types, F
+import asyncio
+import io
+import logging
+import os
+import random
+import tempfile
+from datetime import datetime
+
+import aiohttp
+from aiogram import Bot, Dispatcher, F, types
 from aiogram.filters import Command
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
+from aiogram.types import (
+    BufferedInputFile,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+)
+from dotenv import load_dotenv
 from google import genai
 
-logging.basicConfig(level=logging.INFO)
-BOT_TOKEN = os.getenv("FACTORY_BOT_TOKEN")
+from cover_maker import generate_cover_image
+from prompts_kb import (
+    DIRECTOR_PROMPT,
+    IDEA_PROMPT,
+    POST_PROMPT,
+    TECH_PROMPT,
+    clean_words,
+)
+
+load_dotenv()
+
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GSHEET_URL = os.getenv("GSHEET_FACTORY_URL", "").strip()
-ADMIN_ID = int(os.getenv("ADMIN_CHAT_ID", "0"))
+GSHEET_URL = os.getenv("GSHEET_URL", "").strip()
 TARGET_CHANNEL = os.getenv("TARGET_CHANNEL", "@sekret_bazi").strip()
+ALLOWED_USER_ID = os.getenv("ALLOWED_USER_ID", "").strip()
+
+MODEL_NAME = "gemini-3.5-flash-lite"
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+if not BOT_TOKEN or not GEMINI_API_KEY:
+    raise RuntimeError("Не заданы BOT_TOKEN или GEMINI_API_KEY в переменных окружения!")
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
-client = genai.Client(api_key=GEMINI_API_KEY)
-MODEL_NAME = "gemini-3.5-flash-lite"
+ai_client = genai.Client(api_key=GEMINI_API_KEY)
 
-FACTS_META = """
-- MET-01: Практикующий эксперт в китайской метафизике с 2013 года: Ба-цзы, фэн-шуй, Ци Мэнь Дунь Цзя, Сюань Кун Да Гуа.
-- MET-02: Компас лопань делит круг на 24 горы по 15 градусов (ТОЛЬКО для замеров компасом и градусов двери).
-- MET-03: С 2024 по 2043 год идет 9-й период Огня.
-- MET-04: Карта рождения Ба-цзы состоит из 8 иероглифов.
-- MET-11: По числу Гуа в доме есть 4 благоприятных направления и 4 неблагоприятных (для тем про стол, кровать, зеркало, часы, коврик, дверь и планировку).
-"""
+DRAFTS: dict[str, dict] = {}
 
-FACTS_AI = """
-- AI-01: Telegram-бот BaZiNatal строит карту Ба-цзы на 4 языках на бесплатном сервере.
-- AI-02: Радар трендов отбирает ролики с ростом просмотров в 5–10 раз выше базы подписчиков.
-- AI-04: Инфраструктура ИИ-агентов проектируется с потолком расходов на API до $10–15 в месяц.
-- AI-05: Архитектура SHARNOVA AI разделена на 35 узких ролей под управлением координатора.
-"""
 
-DIRECTOR_PROMPT = """
-ТЫ — СОВЕТ ДИРЕКТОРОВ КОНТЕНТ-ЗАВОДА SHARNOVA (Светлана Шарнова, практикующий эксперт с 2013 года).
-Создавай глубокие, цепляющие сценарии без пугалок и желтизны.
-- Тема про ИИ/ботов -> ИИ_Технологии (1 факт из ИИ_ТЕХНОЛОГИИ, без метафизики).
-- Тема про фэн-шуй/Ба-цзы -> Метафизика (1 факт из МЕТАФИЗИКА строго по сути).
-- ЗАПРЕЩЕННЫЕ СЛОВА: школа, курс, урок, обучение, ученики, гарантия результата, покойник, обнуляются доходы.
+def is_authorized(user_id: int) -> bool:
+    if not ALLOWED_USER_ID:
+        return True
+    return str(user_id) == str(ALLOWED_USER_ID)
 
-БАЗА ИИ_ТЕХНОЛОГИИ: {facts_ai}
-БАЗА МЕТАФИЗИКА: {facts_meta}
 
-ФОРМАТ ОТВЕТА:
-Направление: ИИ_Технологии или Метафизика
-Первая строка описания: SEO-заголовок
+async def ask_gemini(prompt: str) -> str:
+    response = await asyncio.to_thread(
+        ai_client.models.generate_content,
+        model=MODEL_NAME,
+        contents=prompt,
+    )
+    return clean_words(response.text or "")
 
-| Тайминг | Блок | Голос (озвучка) | Текст на экране (до 7 слов) | Визуал, мимика и звук |
-|---|---|---|---|---|
-...
 
-Целевое действие: написать кодовое слово в комментариях и подписаться на @sekret_bazi
-"""
+async def transcribe_audio(file_bytes: bytes, mime_type: str = "audio/ogg") -> str:
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".ogg") as tmp:
+        tmp.write(file_bytes)
+        tmp_path = tmp.name
 
-TECH_PROMPT = """
-Выдай ТОЛЬКО два блока без приветствий:
-
-1. ТЕКСТ ДЛЯ ОЗВУЧКИ (TTS):
-Чистый текст единым абзацем. Никаких звездочек (**), эмодзи, кавычек, скобок и списков.
-
-2. ПРОМПТЫ ДЛЯ ВИДЕО (ENGLISH, 9:16):
-Prompt 1: эстетичный кадр современного интерьера или рабочего кабинета без людей на английском языке, до 15 слов
-Prompt 2: второй кадр на английском, vertical 9:16, photorealistic, 4k
-Prompt 3: третий кадр на английском, vertical 9:16, photorealistic, 4k
-
-СЦЕНАРИЙ:
-{script}
-"""
-
-POST_PROMPT = """
-ТЫ — СВЕТЛАНА ШАРНОВА, практикующий эксперт в китайской метафизике и современных технологиях с 2013 года.
-Напиши ТОЛЬКО готовый пост для Telegram-канала @sekret_bazi (строго от 550 до 780 символов, чтобы идеально поместился под фото).
-БЕЗ заголовков, БЕЗ пояснений, БЕЗ звездочек (**).
-
-ТОН И СТИЛЬ:
-- Уверенный, спокойный, интеллектуальный тон практика. Никаких дешёвых страшилок, запугиваний («покойник», «разрушит брак», «потеряете все деньги») и инфоцыганских штампов.
-- Разделяй абзацы пустой строкой, используй 3–4 сдержанных, статусных эмодзи (например: 🧭, ✨, 🌿, 💡, 👇).
-
-СТРУКТУРА ПОСТА:
-1. Сильная первая строка: точное наблюдение или неочевидный нюанс, с которым сталкиваются люди в жизни или интерьере.
-2. Суть и логика пространства (2 коротких абзаца): почему привычное решение не работает на уровне энергии и самочувствия, опираясь на практику с 2013 года, и 1 конкретный шаг, который можно проверить дома за 1 минуту.
-3. Тёплый, уместный призыв к диалогу (строго по теме поста, НЕ смешивать планировку/Гуа с активациями и календарями): предложи написать кодовое слово или свой вопрос в комментариях под постом, чтобы разобрать ориентир, и подписаться на @sekret_bazi.
-4. 3–4 точных хэштега в конце.
-
-ЗАПРЕЩЕННЫЕ СЛОВА: школа, курс, урок, обучение, ученики, гарантия результата, покойник.
-
-СЦЕНАРИЙ ДЛЯ ОСНОВЫ:
-{script}
-"""
-
-POST_CACHE = {}
-IMAGE_CACHE = {}
-def clean_words(text: str) -> str:
-    rules = {
-        r"\bкурс[а-я]*\b": "разбор",
-        r"\bшкол[а-я]*\b": "практика",
-        r"\bурок[а-я]*\b": "шаг",
-        r"\bобучен[а-я]*\b": "практика",
-        r"\bученик[а-я]*\b": "подписчик",
-        r"\bпокойник[а-я]*\b": "человек",
-    }
-    for p, r in rules.items():
-        text = re.sub(p, r, text, flags=re.IGNORECASE)
-    return text
-
-async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
-    last_err = None
-    for attempt in range(4):
-        if attempt > 0:
-            await asyncio.sleep(attempt * 5)
-        try:
-            resp = await asyncio.wait_for(
-                client.aio.models.generate_content(model=MODEL_NAME, contents=contents),
-                timeout=timeout_sec
-            )
-            return resp.text
-        except Exception as e:
-            last_err = e
-    raise last_err
-
-async def generate_cover_image(prompt_text: str) -> bytes | None:
-    clean_p = prompt_text.replace("vertical 9:16, photorealistic, 4k", "").strip(" ,.") or "Modern minimalist apartment interior, warm sunlight"
-    styled_p = f"{clean_p}, luxury interior design, architectural digest style, warm golden light, no people, high detail"
-    encoded = urllib.parse.quote(styled_p)
-    p_url = "https://" + "image.pollinations.ai" + "/prompt/" + encoded + "?width=768&height=1344&model=flux&nologo=true"
-    u_url = "https://" + "https://unsplash.com" + "/photo-1618221195710-dd6b41faaea6?w=900&q=85"
-    async with aiohttp.ClientSession() as session:
-        for url in (p_url, u_url):
-            try:
-                async with session.get(url, timeout=30) as resp:
-                    if resp.status == 200:
-                        data = await resp.read()
-                        if len(data) > 5000:
-                            return data
-            except Exception as e:
-                logging.error(f"Image error: {e}")
-    return None
-
-async def save_to_sheet(payload: dict) -> str:
-    if GSHEET_URL.startswith("http"):
-        try:
-            safe = {k: str(v)[:1400] for k, v in payload.items()}
-            async with aiohttp.ClientSession() as session:
-                async with session.get(GSHEET_URL, params=safe, timeout=15) as resp:
-                    data = await resp.json(content_type=None)
-                    cid = re.sub(r"[^A-Za-z0-9\-_]", "", str(data.get("id", "SH-NEW")).strip())
-                    return cid[:20] or "SH-NEW"
-        except Exception as e:
-            logging.error(f"Sheet error: {e}")
-    return "SH-LOCAL"
-
-async def generate_and_send(message: types.Message, prompt_items, source: str):
-    st = await message.answer("⏳ Команда SHARNOVA собирает сценарий...")
     try:
-        fp = DIRECTOR_PROMPT.format(facts_ai=FACTS_AI, facts_meta=FACTS_META)
-        contents = prompt_items + [fp] if isinstance(prompt_items, list) else f"{fp}\n\nЗАДАЧА:\n{prompt_items}"
-        script = clean_words(await ask_gemini(contents))
-        direction = "ИИ_Технологии" if "Направление: ИИ_Технологии" in script else "Метафизика"
-        rid = await save_to_sheet({"action": "save_script", "direction": direction, "idea_source": source, "brief": str(prompt_items)[:300] if not isinstance(prompt_items, list) else "Голос", "fact_used": "SHARNOVA", "script": script, "editor_status": "Одобрено Главредом"})
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="✅ В продакшн (+ обложка)", callback_data=f"approve:{rid}"), InlineKeyboardButton(text="❌ В брак", callback_data=f"reject:{rid}")],
-            [InlineKeyboardButton(text="💡 Новая идея от ИИ", callback_data="new_idea:0")]
-        ])
-        try:
-            await st.delete()
-        except Exception:
-            pass
-        await message.answer(f"🎬 Сценарий {rid} | {direction}\n\n{script[:3400]}", reply_markup=kb)
+        uploaded_file = await asyncio.to_thread(
+            ai_client.files.upload,
+            file=tmp_path,
+            config={"mime_type": mime_type},
+        )
+        response = await asyncio.to_thread(
+            ai_client.models.generate_content,
+            model=MODEL_NAME,
+            contents=[
+                uploaded_file,
+                "Сделай точную расшифровку этого голосового сообщения на русском языке. Выдай только распознанный текст.",
+            ],
+        )
+        return clean_words(response.text or "")
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+async def save_to_gsheet(topic: str, script: str, status: str = "Сценарий готов") -> str:
+    if not GSHEET_URL:
+        return "local"
+    payload = {
+        "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "topic": topic[:250],
+        "script": script[:4000],
+        "status": status,
+    }
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                GSHEET_URL,
+                json=payload,
+                timeout=aiohttp.ClientTimeout(total=15),
+            ) as resp:
+                if resp.status == 200:
+                    data = await resp.json(content_type=None)
+                    return str(data.get("row_id", "ok"))
     except Exception as e:
-        await message.answer(f"⚠️ Ошибка генерации ({type(e).__name__}): {e}")
+        logger.warning(f"Ошибка сохранения в Google Sheets: {e}")
+    return "err"
+
+
+def main_menu_kb() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text="💡 Придумать тему и сценарий")]],
+        resize_keyboard=True,
+    )
+
+
+def script_actions_kb(draft_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="✅ В продакшн (+ обложка)", callback_data=f"prod:{draft_id}")],
+            [InlineKeyboardButton(text="🔄 Переписать сценарий", callback_data=f"regen:{draft_id}")],
+        ]
+    )
+
+
+def publish_actions_kb(draft_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=f"🚀 Опубликовать в {TARGET_CHANNEL}", callback_data=f"pub:{draft_id}")],
+            [InlineKeyboardButton(text="🎨 Перегенерировать обложку", callback_data=f"newimg:{draft_id}")],
+        ]
+    )
+
+
+async def run_script_pipeline(message: types.Message, topic: str):
+    status_msg = await message.answer("⏳ Пишу сценарий и сохраняю в Google Таблицу...")
+    script = await ask_gemini(DIRECTOR_PROMPT.format(topic=topic))
+    row_id = await save_to_gsheet(topic, script)
+
+    draft_id = str(random.randint(100000, 999999))
+    DRAFTS[draft_id] = {"topic": topic, "script": script, "row_id": row_id}
+
+    await status_msg.delete()
+    await message.answer(
+        f"🎬 **Сценарий готов** (строка в таблице: `{row_id}`)\n\n{script}",
+        parse_mode="Markdown",
+        reply_markup=script_actions_kb(draft_id),
+    )
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💡 Придумать тему и сценарий", callback_data="new_idea:0")]])
-    await message.answer("🏭 Контент-завод SHARNOVA готов. Напишите тему, отправьте голос или нажмите кнопку:", reply_markup=kb)
+    if not is_authorized(message.from_user.id):
+        return
+    await message.answer(
+        "👋 Привет! Контент-завод Светланы Шарновой готов к работе.\n\n"
+        "• Отправьте **текст** с идеей или вопросом\n"
+        "• Запишите **голосовое сообщение**\n"
+        "• Или нажмите кнопку **«💡 Придумать тему и сценарий»**",
+        parse_mode="Markdown",
+        reply_markup=main_menu_kb(),
+    )
+
 
 @dp.message(Command("idea"))
+@dp.message(F.text == "💡 Придумать тему и сценарий")
 async def cmd_idea(message: types.Message):
-    if not ADMIN_ID or message.from_user.id == ADMIN_ID:
-        topic = await ask_gemini("Придумай 1 глубокую, неочевидную тему для поста по фэн-шуй дома или Ба-цзы, которую люди часто упускают в быту. Напиши только саму тему в 1 предложение без пугалок.")
-        await generate_and_send(message, topic.strip(), "Авто-идея ИИ")
+    if not is_authorized(message.from_user.id):
+        return
+    wait_msg = await message.answer("💡 Подбираю сильную тему из базы знаний...")
+    idea = await ask_gemini(IDEA_PROMPT)
+    await wait_msg.delete()
+    await run_script_pipeline(message, idea)
+
 
 @dp.message(F.voice | F.audio)
 async def handle_voice(message: types.Message):
-    if ADMIN_ID and message.from_user.id != ADMIN_ID:
+    if not is_authorized(message.from_user.id):
         return
-    tmp_path = None
-    try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".ogg") as tmp:
-            tmp_path = tmp.name
-        await bot.download(message.voice or message.audio, destination=tmp_path)
-        up = await asyncio.wait_for(client.aio.files.upload(file=tmp_path, config={"mime_type": "audio/ogg"}), timeout=30.0)
-        await generate_and_send(message, [up, "Создай сценарий по теме из голосового."], "Голос в TG")
-    except Exception as e:
-        await message.answer(f"⚠️ Ошибка голоса ({type(e).__name__}).")
-    finally:
-        if tmp_path and os.path.exists(tmp_path):
-            os.remove(tmp_path)
+    wait_msg = await message.answer("🎙 Расшифровываю голосовое сообщение...")
+    media = message.voice or message.audio
+    file_info = await bot.get_file(media.file_id)
+    bio = io.BytesIO()
+    await bot.download_file(file_info.file_path, bio)
+    transcript = await transcribe_audio(bio.getvalue(), media.mime_type or "audio/ogg")
+    await wait_msg.edit_text(f"📝 **Распознано:**\n_{transcript}_", parse_mode="Markdown")
+    await run_script_pipeline(message, transcript)
+
 
 @dp.message(F.text)
 async def handle_text(message: types.Message):
-    if ADMIN_ID and message.from_user.id != ADMIN_ID:
+    if not is_authorized(message.from_user.id):
         return
-    raw = message.text.replace("/new", "").strip()
-    if raw and not raw.startswith("/"):
-        await generate_and_send(message, raw, "Текст в TG")
+    await run_script_pipeline(message, message.text)
 
-@dp.callback_query(F.data.startswith(("approve:", "reject:", "publish:", "new_idea:")))
-async def handle_callbacks(callback: types.CallbackQuery):
-    action, rid = callback.data.split(":", 1)
-    if action == "new_idea":
-        await callback.answer("Придумываю тему...")
-        topic = await ask_gemini("Придумай 1 глубокую, неочевидную тему для поста по фэн-шуй дома, планировке или Ба-цзы, которую люди часто упускают в быту. Напиши только саму тему в 1 предложение без пугалок.")
-        await generate_and_send(callback.message, topic.strip(), "Авто-идея ИИ")
+
+@dp.callback_query(F.data.startswith("regen:"))
+async def cb_regenerate_script(callback: types.CallbackQuery):
+    draft_id = callback.data.split(":", 1)[1]
+    draft = DRAFTS.get(draft_id)
+    if not draft:
+        await callback.answer("Черновик устарел, отправьте тему заново.", show_alert=True)
         return
-    if action == "reject":
-        await save_to_sheet({"action": "update_status", "id": rid, "status": "В_брак"})
-        try:
-            await callback.message.edit_reply_markup(reply_markup=None)
-        except Exception:
-            pass
-        await callback.answer("В брак")
-        return
-    if action == "publish":
-        clean_post = clean_words((callback.message.caption or callback.message.text or "").replace("**", "").strip())[:980]
-        if not clean_post:
-            await callback.answer("Текст не найден", show_alert=True)
-            return
-        try:
-            img = IMAGE_CACHE.get(rid)
-            if img:
-                await bot.send_photo(chat_id=TARGET_CHANNEL, photo=BufferedInputFile(img, filename=f"{rid}.jpg"), caption=clean_post)
-            else:
-                await bot.send_message(chat_id=TARGET_CHANNEL, text=clean_post)
-            await save_to_sheet({"action": "update_status", "id": rid, "status": "Опубликовано"})
-            try:
-                await callback.message.edit_reply_markup(reply_markup=None)
-            except Exception:
-                pass
-            await callback.answer("Опубликовано!")
-            await callback.message.reply(f"✅ Цельный пост {rid} с обложкой опубликован в {TARGET_CHANNEL}!")
-        except Exception as e:
-            await callback.answer(f"Ошибка: {type(e).__name__}", show_alert=True)
+    await callback.answer("Переписываю сценарий...")
+    await run_script_pipeline(callback.message, draft["topic"])
+
+
+@dp.callback_query(F.data.startswith("prod:"))
+async def cb_production(callback: types.CallbackQuery):
+    draft_id = callback.data.split(":", 1)[1]
+    draft = DRAFTS.get(draft_id)
+    if not draft:
+        await callback.answer("Черновик не найден, создайте сценарий заново.", show_alert=True)
         return
 
-    await save_to_sheet({"action": "update_status", "id": rid, "status": "Утверждено"})
+    await callback.answer("Запускаю продакшн...")
+    status_msg = await callback.message.answer(
+        "⚙️ Готовлю текст озвучки, видеопромпты, пост для канала и уникальную обложку 9:16..."
+    )
+
+    script = draft["script"]
+    tech_pack, clean_post = await asyncio.gather(
+        ask_gemini(TECH_PROMPT.format(script=script)),
+        ask_gemini(POST_PROMPT.format(script=script)),
+    )
+
+    if len(clean_post) > 950:
+        clean_post = clean_post[:945].rsplit(" ", 1)[0] + "..."
+
+    image_bytes, used_prompt = await generate_cover_image(clean_post, ask_gemini)
+
+    draft["tech_pack"] = tech_pack
+    draft["clean_post"] = clean_post
+    draft["image_bytes"] = image_bytes
+
+    await status_msg.delete()
+
+    await callback.message.answer(
+        f"🎥 **Производственный пакет (TTS и видео 9:16):**\n\n{tech_pack}",
+        parse_mode="Markdown",
+    )
+
+    photo_file = BufferedInputFile(image_bytes, filename=f"cover_{draft_id}.jpg")
+    await callback.message.answer_photo(
+        photo=photo_file,
+        caption=f"{clean_post}\n\n—\n🎨 *Промпт обложки: {used_prompt[:120]}*",
+        parse_mode="Markdown",
+        reply_markup=publish_actions_kb(draft_id),
+    )
+
+
+@dp.callback_query(F.data.startswith("newimg:"))
+async def cb_new_image(callback: types.CallbackQuery):
+    draft_id = callback.data.split(":", 1)[1]
+    draft = DRAFTS.get(draft_id)
+    if not draft or "clean_post" not in draft:
+        await callback.answer("Сначала соберите производственный пакет.", show_alert=True)
+        return
+
+    await callback.answer("Рисую новую обложку по смыслу поста...")
+    image_bytes, used_prompt = await generate_cover_image(draft["clean_post"], ask_gemini)
+    draft["image_bytes"] = image_bytes
+
+    photo_file = BufferedInputFile(image_bytes, filename=f"cover_{draft_id}_v2.jpg")
+    await callback.message.answer_photo(
+        photo=photo_file,
+        caption=f"{draft['clean_post']}\n\n—\n🎨 *Новый промпт: {used_prompt[:120]}*",
+        parse_mode="Markdown",
+        reply_markup=publish_actions_kb(draft_id),
+    )
+
+
+@dp.callback_query(F.data.startswith("pub:"))
+async def cb_publish(callback: types.CallbackQuery):
+    draft_id = callback.data.split(":", 1)[1]
+    draft = DRAFTS.get(draft_id)
+    if not draft or "clean_post" not in draft or "image_bytes" not in draft:
+        await callback.answer("Нет готового поста для публикации.", show_alert=True)
+        return
+
+    await callback.answer("Публикую в канал...")
     try:
-        await callback.message.edit_reply_markup(reply_markup=None)
-    except Exception:
-        pass
-    await callback.answer()
-    pmsg = await callback.message.reply(f"⏳ {rid}: готовлю озвучку, обложку и пост в стиле SHARNOVA...")
-    try:
-        script_src = callback.message.text or ""
-        tech_pack = clean_words(await ask_gemini(TECH_PROMPT.format(script=script_src)))
-        post_clean = clean_words(await ask_gemini(POST_PROMPT.format(script=script_src))).replace("**", "").strip()[:950]
-        POST_CACHE[rid] = post_clean
-        pm = re.search(r"Prompt\s*1\s*:?\s*([^\n]+)", tech_pack, re.IGNORECASE)
-        img = await generate_cover_image(pm.group(1).strip() if pm else "")
-        if img:
-            IMAGE_CACHE[rid] = img
-        pkb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=f"📢 Опубликовать в {TARGET_CHANNEL}", callback_data=f"publish:{rid}")],
-            [InlineKeyboardButton(text="💡 Новая идея", callback_data="new_idea:0")]
-        ])
-        try:
-            await pmsg.delete()
-        except Exception:
-            pass
-        if img:
-            await callback.message.reply_photo(photo=BufferedInputFile(img, filename=f"{rid}.jpg"), caption=f"🖼 Обложка {rid}")
-        await callback.message.reply(f"🎥 Озвучка и видеопромпты {rid}:\n\n{tech_pack[:3400]}")
-        await callback.message.reply(post_clean, reply_markup=pkb)
+        photo_file = BufferedInputFile(draft["image_bytes"], filename=f"post_{draft_id}.jpg")
+        await bot.send_photo(
+            chat_id=TARGET_CHANNEL,
+            photo=photo_file,
+            caption=draft["clean_post"],
+        )
+        await save_to_gsheet(draft["topic"], draft["script"], status=f"Опубликовано в {TARGET_CHANNEL}")
+        await callback.message.answer(f"✅ Пост с уникальной обложкой успешно опубликован в {TARGET_CHANNEL}!")
     except Exception as e:
-        await callback.message.reply(f"⚠️ Ошибка сборки пакета ({type(e).__name__}): {e}")
+        logger.error(f"Ошибка публикации в канал: {e}")
+        await callback.message.answer(f"❌ Ошибка при отправке в канал: `{e}`", parse_mode="Markdown")
+
 
 async def main():
+    logger.info("Запуск контент-завода Светланы Шарновой...")
+    await bot.delete_webhook(drop_pending_updates=True)
     await dp.start_polling(bot)
+
 
 if __name__ == "__main__":
     asyncio.run(main())
