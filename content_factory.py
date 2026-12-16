@@ -17,18 +17,18 @@ client = genai.Client(api_key=GEMINI_API_KEY)
 MODEL_NAME = "gemini-3.5-flash-lite"
 
 FACTS_META = """
-- [MET-01] С 2013 года (13 лет): Практикующий эксперт в китайской метафизике с 2013 года: Ба-цзы, фэн-шуй, Ци Мэнь Дунь Цзя, Сюань Кун Да Гуа.
-- [MET-02] 24 направления по 15°: Компас лопань делит круг на 24 горы по 15 градусов (ТОЛЬКО для замеров компасом и градусов двери).
-- [MET-03] 180 лет / 9 периодов по 20 лет: С 2024 по 2043 год идет 9-й период Огня.
-- [MET-04] 8 иероглифов (4 столпа): Карта рождения Ба-цзы состоит из 8 иероглифов.
-- [MET-11] 8 направлений (4 + 4): По числу Гуа в доме есть 4 благоприятных направления и 4 неблагоприятных (для тем про стол, кровать, зеркало, часы, коврик, дверь и планировку).
+- MET-01: Практикующий эксперт в китайской метафизике с 2013 года: Ба-цзы, фэн-шуй, Ци Мэнь Дунь Цзя, Сюань Кун Да Гуа.
+- MET-02: Компас лопань делит круг на 24 горы по 15 градусов (ТОЛЬКО для замеров компасом и градусов двери).
+- MET-03: С 2024 по 2043 год идет 9-й период Огня.
+- MET-04: Карта рождения Ба-цзы состоит из 8 иероглифов.
+- MET-11: По числу Гуа в доме есть 4 благоприятных направления и 4 неблагоприятных (для тем про стол, кровать, зеркало, часы, коврик, дверь и планировку).
 """
 
 FACTS_AI = """
-- [AI-01] 4 языка / хостинг $0: Telegram-бот BaZiNatal строит карту Ба-цзы на 4 языках на бесплатном сервере.
-- [AI-02] Просмотры в 5–10 раз выше подписчиков: Радар трендов отбирает ролики с ростом в 5–10 раз выше базы.
-- [AI-04] До $10–15 в месяц: Инфраструктура ИИ-агентов проектируется с потолком расходов на API до $10–15 в месяц.
-- [AI-05] 35 ролей / 1 управляющий: Архитектура SHARNOVA AI разделена на 35 узких ролей под управлением координатора.
+- AI-01: Telegram-бот BaZiNatal строит карту Ба-цзы на 4 языках на бесплатном сервере.
+- AI-02: Радар трендов отбирает ролики с ростом просмотров в 5–10 раз выше базы подписчиков.
+- AI-04: Инфраструктура ИИ-агентов проектируется с потолком расходов на API до $10–15 в месяц.
+- AI-05: Архитектура SHARNOVA AI разделена на 35 узких ролей под управлением координатора.
 """
 
 DIRECTOR_PROMPT = """
@@ -41,14 +41,14 @@ DIRECTOR_PROMPT = """
 БАЗА МЕТАФИЗИКА: {facts_meta}
 
 ФОРМАТ ОТВЕТА:
-Направление: [ИИ_Технологии или Метафизика]
-Первая строка описания: [SEO-заголовок]
+Направление: ИИ_Технологии или Метафизика
+Первая строка описания: SEO-заголовок
 
 | Тайминг | Блок | Голос (озвучка) | Текст на экране (до 7 слов) | Визуал, мимика и звук |
 |---|---|---|---|---|
 ...
 
-Целевое действие: [написать кодовое слово в комментариях и подписаться на @sekret_bazi]
+Целевое действие: написать кодовое слово в комментариях и подписаться на @sekret_bazi
 """
 
 PRODUCTION_PROMPT = """
@@ -58,24 +58,25 @@ PRODUCTION_PROMPT = """
 Только чистый текст единым абзацем. Никаких звездочек (**), эмодзи, кавычек, скобок и списков.
 
 2. ПРОМПТЫ ДЛЯ ВИДЕО (ENGLISH, 9:16):
-Prompt 1: [короткое описание кадра на английском языке, до 15 слов]
-Prompt 2: [второй кадр на английском, vertical 9:16, photorealistic, 4k]
-Prompt 3: [третий кадр на английском, vertical 9:16, photorealistic, 4k]
+Prompt 1: эстетичный кадр современного интерьера или рабочего стола без людей на английском языке, до 15 слов
+Prompt 2: второй кадр на английском, vertical 9:16, photorealistic, 4k
+Prompt 3: третий кадр на английском, vertical 9:16, photorealistic, 4k
 
 ===POST_START===
-[Живой пост для Telegram @sekret_bazi до 850 символов со смайликами (🔥, ⚡️, ✨, 🧭, 👇, 💬), БЕЗ звездочек **:
+Живой пост для Telegram @sekret_bazi до 850 символов со смайликами (🔥, ⚡️, ✨, 🧭, 👇, 💬), БЕЗ звездочек **:
 1. ХУК ПЕРВОЙ СТРОКИ с эмодзи: резкий факт или ошибка по теме.
 2. КОНТРАСТ И ПРАКТИКА (2–3 коротких абзаца со смайликами): ошибка 90% людей, механика с 2013 года и 1 шаг проверки за 1 минуту.
 3. ПРИЗЫВ В КОММЕНТАРИИ (строго по теме поста, НЕ смешивать планировку/Гуа с активациями, НЕ обещать бесплатный календарь в закрепе): предложи написать кодовое слово или вопрос в комментариях под постом и подписаться на @sekret_bazi.
 4. 4 хэштега.
-ЗАПРЕЩЕННЫЕ СЛОВА: школа, курс, урок, обучение, ученики, гарантия результата.]
+ЗАПРЕЩЕННЫЕ СЛОВА: школа, курс, урок, обучение, ученики, гарантия результата.
 ===POST_END===
 
 СЦЕНАРИЙ:
 {script}
 """
 
-POST_CACHE, IMAGE_CACHE = {}, {}
+POST_CACHE = {}
+IMAGE_CACHE = {}
 def clean_words(text: str) -> str:
     rules = {r"\bкурс[а-я]*\b": "разбор", r"\bшкол[а-я]*\b": "практика", r"\bурок[а-я]*\b": "шаг", r"\bобучен[а-я]*\b": "практика", r"\bученик[а-я]*\b": "подписчик"}
     for p, r in rules.items():
@@ -84,9 +85,9 @@ def clean_words(text: str) -> str:
 
 async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
     last_err = None
-    for d in [0, 5, 10]:
-        if d:
-            await asyncio.sleep(d)
+    for attempt in range(4):
+        if attempt > 0:
+            await asyncio.sleep(attempt * 5)
         try:
             resp = await asyncio.wait_for(client.aio.models.generate_content(model=MODEL_NAME, contents=contents), timeout=timeout_sec)
             return resp.text
@@ -95,12 +96,13 @@ async def ask_gemini(contents, timeout_sec: float = 55.0) -> str:
     raise last_err
 
 async def generate_cover_image(prompt_text: str) -> bytes | None:
-    clean_p = prompt_text.replace("vertical 9:16, photorealistic, 4k", "").strip(" ,.") or "Modern stylish apartment interior, warm natural sunlight"
-    encoded = urllib.parse.quote(clean_p)
-    p_url = "https://pollinations.ai" + "/prompt/" + encoded + "?width=768&height=1344&model=flux&nologo=true"
-    u_url = "https://unsplash.com" + "/photo-1600585154340-be6161a56a0c?w=900&q=80"
+    clean_p = prompt_text.replace("vertical 9:16, photorealistic, 4k", "").strip(" ,.") or "Modern minimalist apartment interior, warm sunlight"
+    styled_p = f"{clean_p}, luxury interior design, architectural digest style, warm golden light, no people, high detail"
+    encoded = urllib.parse.quote(styled_p)
+    p_url = f"https://pollinations.ai{encoded}?width=768&height=1344&model=flux&nologo=true"
+    u_url = "https://unsplash.com"
     async with aiohttp.ClientSession() as session:
-        for url in [p_url, u_url]:
+        for url in (p_url, u_url):
             try:
                 async with session.get(url, timeout=30) as resp:
                     if resp.status == 200:
@@ -143,6 +145,24 @@ async def generate_and_send(message: types.Message, prompt_items, source: str):
         await message.answer(f"🎬 Сценарий {rid} | {direction}\n\n{script[:3400]}", reply_markup=kb)
     except Exception as e:
         await message.answer(f"⚠️ Ошибка генерации ({type(e).__name__}): {e}")
+async def generate_cover_image(prompt_text: str) -> bytes | None:
+    clean_p = prompt_text.replace("vertical 9:16, photorealistic, 4k", "").strip(" ,.") or "Modern minimalist apartment interior, warm sunlight"
+    styled_p = f"{clean_p}, luxury interior design, architectural digest style, warm golden light, no people, high detail"
+    encoded = urllib.parse.quote(styled_p)
+    p_url = "https://" + "image.pollinations.ai" + "/prompt/" + encoded + "?width=768&height=1344&model=flux&nologo=true"
+    u_url = "https://" + "https://unsplash.com" + "/photo-1618221195710-dd6b41faaea6?w=900&q=85"
+    async with aiohttp.ClientSession() as session:
+        for url in (p_url, u_url):
+            try:
+                async with session.get(url, timeout=30) as resp:
+                    if resp.status == 200:
+                        data = await resp.read()
+                        if len(data) > 5000:
+                            return data
+            except Exception as e:
+                logging.error(f"Image error: {e}")
+    return None
+
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💡 Придумать тему и сценарий", callback_data="new_idea:0")]])
@@ -196,13 +216,11 @@ async def handle_callbacks(callback: types.CallbackQuery):
         await callback.answer("В брак")
         return
     if action == "publish":
-        m = re.search(r"(?:^|\n)\s*3\.\s*[^\n]+\n+(.*)", callback.message.caption or callback.message.text or "", re.DOTALL)
-        post_text = POST_CACHE.get(rid) or (m.group(1).replace("**", "").strip() if m else "")
-        if not post_text:
+        clean_post = clean_words((callback.message.caption or callback.message.text or "").replace("**", "").strip())
+        if not clean_post:
             await callback.answer("Текст не найден", show_alert=True)
             return
         try:
-            clean_post = clean_words(post_text.replace("**", "").strip())
             img = IMAGE_CACHE.get(rid)
             if img and len(clean_post) <= 1020:
                 await bot.send_photo(chat_id=TARGET_CHANNEL, photo=BufferedInputFile(img, filename=f"{rid}.jpg"), caption=clean_post)
@@ -236,8 +254,10 @@ async def handle_callbacks(callback: types.CallbackQuery):
             before, rest = raw_pack.split("===POST_START===", 1)
             post_clean, _ = rest.split("===POST_END===", 1)
             post_clean = clean_words(post_clean.replace("**", "").strip())
-            POST_CACHE[rid] = post_clean
-            disp = f"{before.strip()}\n\n3. ОПИСАНИЕ ДЛЯ ПУБЛИКАЦИИ:\n\n{post_clean}"
+            disp = before.strip()
+        else:
+            post_clean = clean_words(raw_pack.replace("**", "").strip())
+        POST_CACHE[rid] = post_clean
         pm = re.search(r"Prompt\s*1\s*:?\s*([^\n]+)", disp, re.IGNORECASE)
         img = await generate_cover_image(pm.group(1).strip() if pm else "")
         if img:
@@ -252,7 +272,8 @@ async def handle_callbacks(callback: types.CallbackQuery):
             pass
         if img:
             await callback.message.reply_photo(photo=BufferedInputFile(img, filename=f"{rid}.jpg"), caption=f"🖼 Обложка {rid}")
-        await callback.message.reply(f"🎥 Пакет {rid}:\n\n{disp[:3400]}", reply_markup=pkb)
+        await callback.message.reply(f"🎥 Озвучка и видеопромпты {rid}:\n\n{disp[:3400]}")
+        await callback.message.reply(post_clean[:3800], reply_markup=pkb)
     except Exception as e:
         await callback.message.reply(f"⚠️ Ошибка сборки пакета ({type(e).__name__}): {e}")
 
