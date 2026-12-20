@@ -4,7 +4,7 @@ import logging
 import os
 import random
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import aiohttp
 from aiogram import Bot, Dispatcher, F, types
@@ -21,6 +21,7 @@ from google import genai
 
 from cover_maker import generate_cover_image
 from prompts_kb import (
+    CAROUSEL_PROMPT,
     DIRECTOR_PROMPT,
     IDEA_PROMPT,
     POST_PROMPT,
@@ -52,6 +53,12 @@ TARGET_CHANNEL = get_env_any("TARGET_CHANNEL", "CHANNEL_ID", default="@sekret_ba
 ALLOWED_USER_ID = get_env_any("ADMIN_CHAT_ID", "ALLOWED_USER_ID", "ADMIN_ID")
 
 MODEL_NAME = "gemini-3.5-flash-lite"
+
+# Автопилот: каждое утро после радара (09:00) завод забирает новые темы из RADAR_INBOX.
+HCM_TZ = timezone(timedelta(hours=7))
+AUTOPILOT_HOUR = int(get_env_any("AUTOPILOT_HOUR", default="9"))
+AUTOPILOT_MINUTE = int(get_env_any("AUTOPILOT_MINUTE", default="20"))
+RADAR_TOPICS_PER_DAY = int(get_env_any("RADAR_TOPICS_PER_DAY", default="5"))
 
 if not BOT_TOKEN or not GEMINI_API_KEY:
     raise RuntimeError("Не заданы FACTORY_BOT_TOKEN или GEMINI_API_KEY в переменных окружения!")
@@ -103,28 +110,53 @@ async def transcribe_audio(file_bytes: bytes, mime_type: str = "audio/ogg") -> s
             os.remove(tmp_path)
 
 
-async def save_to_gsheet(topic: str, script: str, status: str = "Сценарий готов") -> str:
+async def sheet_call(params: dict) -> dict:
+    """Запрос к скрипту таблицы Content_Factory_Structure (у скрипта есть только doGet)."""
     if not GSHEET_URL:
-        return "local"
-    payload = {
-        "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "topic": topic[:250],
-        "script": script[:4000],
-        "status": status,
-    }
+        return {}
     try:
         async with aiohttp.ClientSession() as session:
-            async with session.post(
+            async with session.get(
                 GSHEET_URL,
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=15),
+                params=params,
+                timeout=aiohttp.ClientTimeout(total=30),
             ) as resp:
                 if resp.status == 200:
-                    data = await resp.json(content_type=None)
-                    return str(data.get("row_id", "ok"))
+                    return await resp.json(content_type=None) or {}
+                logger.warning(f"Таблица ответила {resp.status} на {params.get('action')}")
     except Exception as e:
-        logger.warning(f"Ошибка сохранения в Google Sheets: {e}")
-    return "err"
+        logger.warning(f"Ошибка запроса к таблице ({params.get('action')}): {e}")
+    return {}
+
+
+async def save_to_gsheet(topic: str, script: str, status: str = "Сценарий готов",
+                         idea_source: str = "Telegram Bot", direction: str = "") -> str:
+    """Сохраняет сценарий во вкладку CONTENT_FACTORY через действие save_script.
+
+    Раньше бот отправлял POST с JSON, а скрипт таблицы принимает только GET,
+    поэтому запись не проходила. Полный текст остаётся в Telegram, в таблицу
+    идёт начало сценария (длинный адрес запроса Google может не принять).
+    """
+    if not GSHEET_URL:
+        return "local"
+    data = await sheet_call({
+        "action": "save_script",
+        "direction": direction,
+        "idea_source": idea_source,
+        "brief": topic[:300],
+        "script": script[:700],
+        "editor_status": status,
+    })
+    return str(data.get("id", "err")) if data.get("status") == "ok" else "err"
+
+
+async def update_sheet_status(row_id: str, status: str) -> None:
+    if row_id and row_id.startswith("SH-"):
+        await sheet_call({"action": "update_status", "id": row_id, "status": status})
+
+
+def _chunks(text: str, size: int = 3900) -> list[str]:
+    return [text[i:i + size] for i in range(0, len(text), size)] or [""]
 
 
 def extended_menu_kb() -> ReplyKeyboardMarkup:
@@ -154,13 +186,14 @@ def welcome_inline_kb() -> InlineKeyboardMarkup:
     )
 
 
-def script_actions_kb(draft_id: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="✅ В продакшн (+ обложка)", callback_data=f"prod:{draft_id}")],
-            [InlineKeyboardButton(text="🔄 Переписать сценарий", callback_data=f"regen:{draft_id}")],
-        ]
-    )
+def script_actions_kb(draft_id: str, with_skip: bool = False) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text="✅ В продакшн (+ обложка)", callback_data=f"prod:{draft_id}")],
+        [InlineKeyboardButton(text="🔄 Переписать сценарий", callback_data=f"regen:{draft_id}")],
+    ]
+    if with_skip:
+        rows.append([InlineKeyboardButton(text="⏭ Пропустить тему", callback_data=f"skip:{draft_id}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def publish_actions_kb(draft_id: str) -> InlineKeyboardMarkup:
@@ -203,6 +236,87 @@ async def generate_idea_by_category(message: types.Message, category: str = "any
     idea = await ask_gemini(IDEA_PROMPT + extra)
     await wait_msg.delete()
     await run_script_pipeline(message, idea)
+
+async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -> int:
+    """Забирает новые темы радара, пишет сценарий и карусель, присылает на согласование."""
+    done = 0
+    for _ in range(max(0, limit)):
+        item = await sheet_call({"action": "pull_radar"})
+        if item.get("status") != "ok":
+            break
+        rd_id = item.get("id", "")
+        topic = item.get("topic", "")
+        metrics = item.get("metrics", "")
+        direction = item.get("direction", "Метафизика")
+        try:
+            script = await ask_gemini(DIRECTOR_PROMPT.format(topic=f"{topic}\nИсточник: {metrics}"))
+            carousel = await ask_gemini(CAROUSEL_PROMPT.format(script=script))
+        except Exception as e:
+            logger.error(f"Не удалось написать материалы по {rd_id}: {e}")
+            await bot.send_message(chat_id, f"⚠️ Тема {rd_id} из радара: не удалось написать сценарий ({str(e)[:150]}). Тема отмечена «В_работе» в RADAR_INBOX.")
+            continue
+        row_id = await save_to_gsheet(
+            topic, script, status="На согласовании",
+            idea_source=f"VIRAL RADAR {rd_id}", direction=direction,
+        )
+        draft_id = str(random.randint(100000, 999999))
+        DRAFTS[draft_id] = {"topic": topic, "script": script, "row_id": row_id,
+                            "carousel": carousel, "rd_id": rd_id}
+        await bot.send_message(
+            chat_id,
+            f"📥 Тема из радара {rd_id} (строка в таблице: {row_id})\n{topic[:500]}\n\n{metrics[:300]}",
+            disable_web_page_preview=True,
+        )
+        for part in _chunks(f"🎬 Сценарий Reels:\n\n{script}"):
+            await bot.send_message(chat_id, part)
+        parts = _chunks(f"🖼 Карусель для Instagram:\n\n{carousel}")
+        for n, part in enumerate(parts):
+            await bot.send_message(
+                chat_id, part,
+                reply_markup=script_actions_kb(draft_id, with_skip=True) if n == len(parts) - 1 else None,
+            )
+        done += 1
+    return done
+
+
+async def radar_autopilot():
+    if not ALLOWED_USER_ID or not GSHEET_URL:
+        logger.info("Автопилот радара выключен: нет ADMIN_CHAT_ID или адреса таблицы")
+        return
+    chat_id = int(ALLOWED_USER_ID)
+    while True:
+        now = datetime.now(HCM_TZ)
+        run_at = now.replace(hour=AUTOPILOT_HOUR, minute=AUTOPILOT_MINUTE, second=0, microsecond=0)
+        if run_at <= now:
+            run_at += timedelta(days=1)
+        await asyncio.sleep((run_at - now).total_seconds())
+        try:
+            count = await process_radar_inbox(chat_id)
+            if count == 0:
+                await bot.send_message(chat_id, "📭 Новых тем от радара сегодня нет.")
+        except Exception as e:
+            logger.error(f"Ошибка автопилота радара: {e}")
+
+
+@dp.message(Command("radar"))
+async def cmd_radar(message: types.Message):
+    if not is_authorized(message.from_user.id):
+        return
+    wait_msg = await message.answer("📥 Забираю новые темы из радара...")
+    count = await process_radar_inbox(message.chat.id)
+    await wait_msg.edit_text(f"Готово: тем из радара обработано {count}." if count else "📭 Новых тем от радара нет.")
+
+
+@dp.callback_query(F.data.startswith("skip:"))
+async def cb_skip(callback: types.CallbackQuery):
+    if not is_authorized(callback.from_user.id):
+        return
+    draft = DRAFTS.pop(callback.data.split(":", 1)[1], None)
+    if draft:
+        await update_sheet_status(draft.get("row_id", ""), "Пропущено")
+    await callback.answer("Тема пропущена")
+    await callback.message.edit_reply_markup(reply_markup=None)
+
 
 @dp.message(Command("start", "menu", "help"))
 async def cmd_start(message: types.Message):
@@ -385,7 +499,10 @@ async def cb_publish(callback: types.CallbackQuery):
             photo=photo_file,
             caption=draft["clean_post"],
         )
-        await save_to_gsheet(draft["topic"], draft["script"], status=f"Опубликовано в {TARGET_CHANNEL}")
+        if str(draft.get("row_id", "")).startswith("SH-"):
+            await update_sheet_status(draft["row_id"], f"Опубликовано в {TARGET_CHANNEL}")
+        else:
+            await save_to_gsheet(draft["topic"], draft["script"], status=f"Опубликовано в {TARGET_CHANNEL}")
         await callback.message.answer(
             f"✅ Пост с уникальной обложкой успешно опубликован в {TARGET_CHANNEL}!",
             reply_markup=extended_menu_kb(),
@@ -402,8 +519,10 @@ async def main():
             types.BotCommand(command="start", description="Открыть главное меню и кнопки"),
             types.BotCommand(command="idea", description="Придумать новую тему и сценарий"),
             types.BotCommand(command="menu", description="Показать панель кнопок"),
+            types.BotCommand(command="radar", description="Забрать новые темы из радара"),
         ]
     )
+    asyncio.create_task(radar_autopilot())
     await bot.delete_webhook(drop_pending_updates=True)
     await dp.start_polling(bot)
 
