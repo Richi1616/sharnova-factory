@@ -3,6 +3,7 @@ import io
 import logging
 import os
 import random
+import re
 import tempfile
 from datetime import datetime, timedelta, timezone
 
@@ -23,6 +24,8 @@ from cover_maker import generate_cover_image
 from prompts_kb import (
     CAROUSEL_PROMPT,
     DIRECTOR_PROMPT,
+    KEYWORDS_PROMPT,
+    THREE_SCRIPTS_PROMPT,
     IDEA_PROMPT,
     POST_PROMPT,
     TECH_PROMPT,
@@ -237,8 +240,45 @@ async def generate_idea_by_category(message: types.Message, category: str = "any
     await wait_msg.delete()
     await run_script_pipeline(message, idea)
 
+KEYWORDS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "keywords")
+
+
+def load_keywords(direction: str) -> list[str]:
+    name = "ai.txt" if "ИИ" in (direction or "") else "metaphysics.txt"
+    path = os.path.join(KEYWORDS_DIR, name)
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [line.strip() for line in f if line.strip() and not line.startswith("#")]
+
+
+def split_variants(text: str) -> list[str]:
+    parts = [p.strip() for p in re.split(r"=+\s*ВАРИАНТ\s*\d+\s*=+", text) if p.strip()]
+    return parts[:3] if len(parts) >= 2 else [text.strip()]
+
+
+async def send_keywords_file(chat_id: int, direction: str, text: str, label: str) -> None:
+    """К каждой публикации — отдельный файл с ключевыми словами ниши."""
+    words = load_keywords(direction)
+    if not words:
+        return
+    try:
+        picked = await ask_gemini(KEYWORDS_PROMPT.format(keywords="\n".join(words), text=text[:3000]))
+        allowed = {w.lower() for w in words}
+        lines = [l.strip(" -•\t") for l in picked.splitlines()]
+        lines = [l for l in lines if l.lower() in allowed] or words[:15]
+    except Exception:
+        lines = words[:15]
+    data = ("\n".join(dict.fromkeys(lines)) + "\n").encode("utf-8")
+    await bot.send_document(
+        chat_id,
+        BufferedInputFile(data, filename=f"keywords_{label}.txt"),
+        caption="🔑 Ключевые слова к этой публикации",
+    )
+
+
 async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -> int:
-    """Забирает новые темы радара, пишет сценарий и карусель, присылает на согласование."""
+    """Забирает новые темы радара: три сценария Reels на выбор, карусель, ключевые слова."""
     done = 0
     for _ in range(max(0, limit)):
         item = await sheet_call({"action": "pull_radar"})
@@ -249,34 +289,61 @@ async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -
         metrics = item.get("metrics", "")
         direction = item.get("direction", "Метафизика")
         try:
-            script = await ask_gemini(DIRECTOR_PROMPT.format(topic=f"{topic}\nИсточник: {metrics}"))
-            carousel = await ask_gemini(CAROUSEL_PROMPT.format(script=script))
+            raw = await ask_gemini(THREE_SCRIPTS_PROMPT.format(topic=f"{topic}\nИсточник: {metrics}"))
+            variants = split_variants(raw)
+            carousel = await ask_gemini(CAROUSEL_PROMPT.format(script=variants[0]))
         except Exception as e:
             logger.error(f"Не удалось написать материалы по {rd_id}: {e}")
-            await bot.send_message(chat_id, f"⚠️ Тема {rd_id} из радара: не удалось написать сценарий ({str(e)[:150]}). Тема отмечена «В_работе» в RADAR_INBOX.")
+            await bot.send_message(chat_id, f"⚠️ Тема {rd_id} из радара: не удалось написать сценарии ({str(e)[:150]}). Тема отмечена «В_работе» в RADAR_INBOX.")
             continue
         row_id = await save_to_gsheet(
-            topic, script, status="На согласовании",
+            topic, raw, status="На согласовании",
             idea_source=f"VIRAL RADAR {rd_id}", direction=direction,
         )
-        draft_id = str(random.randint(100000, 999999))
-        DRAFTS[draft_id] = {"topic": topic, "script": script, "row_id": row_id,
-                            "carousel": carousel, "rd_id": rd_id}
         await bot.send_message(
             chat_id,
-            f"📥 Тема из радара {rd_id} (строка в таблице: {row_id})\n{topic[:500]}\n\n{metrics[:300]}",
+            f"📥 Тема из радара {rd_id} (строка в таблице: {row_id})\n{topic[:500]}\n\n{metrics[:300]}\n\n"
+            f"Ниже три сценария Reels на выбор, карусель для Instagram и ключевые слова.",
             disable_web_page_preview=True,
         )
-        for part in _chunks(f"🎬 Сценарий Reels:\n\n{script}"):
-            await bot.send_message(chat_id, part)
-        parts = _chunks(f"🖼 Карусель для Instagram:\n\n{carousel}")
-        for n, part in enumerate(parts):
-            await bot.send_message(
-                chat_id, part,
-                reply_markup=script_actions_kb(draft_id, with_skip=True) if n == len(parts) - 1 else None,
-            )
+        for n, variant in enumerate(variants, 1):
+            draft_id = str(random.randint(100000, 999999))
+            DRAFTS[draft_id] = {"topic": topic, "script": variant, "row_id": row_id,
+                                "carousel": carousel, "rd_id": rd_id, "direction": direction}
+            parts = _chunks(f"🎬 Сценарий {n} из {len(variants)}:\n\n{variant}")
+            for i, part in enumerate(parts):
+                kb = None
+                if i == len(parts) - 1:
+                    kb = InlineKeyboardMarkup(inline_keyboard=[
+                        [InlineKeyboardButton(text=f"✅ Взять сценарий {n} в продакшн", callback_data=f"prod:{draft_id}")],
+                    ])
+                await bot.send_message(chat_id, part, reply_markup=kb)
+        skip_id = str(random.randint(100000, 999999))
+        DRAFTS[skip_id] = {"topic": topic, "script": raw, "row_id": row_id, "rd_id": rd_id}
+        parts = _chunks(f"🖼 Карусель для Instagram (выкладываете сами):\n\n{carousel}")
+        for i, part in enumerate(parts):
+            kb = None
+            if i == len(parts) - 1:
+                kb = InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="🔄 Новые три сценария", callback_data=f"regen3:{skip_id}")],
+                    [InlineKeyboardButton(text="⏭ Пропустить тему", callback_data=f"skip:{skip_id}")],
+                ])
+            await bot.send_message(chat_id, part, reply_markup=kb)
+        await send_keywords_file(chat_id, direction, f"{topic}\n{variants[0]}\n{carousel}", rd_id or "post")
         done += 1
     return done
+
+
+async def regenerate_three(chat_id: int, draft: dict) -> None:
+    raw = await ask_gemini(THREE_SCRIPTS_PROMPT.format(topic=draft["topic"]))
+    for n, variant in enumerate(split_variants(raw), 1):
+        draft_id = str(random.randint(100000, 999999))
+        DRAFTS[draft_id] = {**draft, "script": variant}
+        for i, part in enumerate(parts := _chunks(f"🎬 Новый сценарий {n}:\n\n{variant}")):
+            kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text=f"✅ Взять сценарий {n} в продакшн", callback_data=f"prod:{draft_id}")],
+            ]) if i == len(parts) - 1 else None
+            await bot.send_message(chat_id, part, reply_markup=kb)
 
 
 async def radar_autopilot():
@@ -305,6 +372,18 @@ async def cmd_radar(message: types.Message):
     wait_msg = await message.answer("📥 Забираю новые темы из радара...")
     count = await process_radar_inbox(message.chat.id)
     await wait_msg.edit_text(f"Готово: тем из радара обработано {count}." if count else "📭 Новых тем от радара нет.")
+
+
+@dp.callback_query(F.data.startswith("regen3:"))
+async def cb_regen_three(callback: types.CallbackQuery):
+    if not is_authorized(callback.from_user.id):
+        return
+    draft = DRAFTS.get(callback.data.split(":", 1)[1])
+    if not draft:
+        await callback.answer("Тема устарела, запустите /radar заново.", show_alert=True)
+        return
+    await callback.answer("Пишу три новых сценария...")
+    await regenerate_three(callback.message.chat.id, draft)
 
 
 @dp.callback_query(F.data.startswith("skip:"))
