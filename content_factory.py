@@ -24,7 +24,7 @@ from cover_maker import generate_cover_image
 from prompts_kb import (
     CAROUSEL_PROMPT,
     DIRECTOR_PROMPT,
-    KEYWORDS_PROMPT,
+    KEYWORD_PICK_PROMPT,
     THREE_SCRIPTS_PROMPT,
     IDEA_PROMPT,
     POST_PROMPT,
@@ -243,13 +243,117 @@ async def generate_idea_by_category(message: types.Message, category: str = "any
 KEYWORDS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "keywords")
 
 
-def load_keywords(direction: str) -> list[str]:
+def load_keyword_clusters(direction: str) -> dict[str, list[str]]:
+    """Кластеры из файла ключевых слов: строка «## Название» начинает кластер."""
     name = "ai.txt" if "ИИ" in (direction or "") else "metaphysics.txt"
     path = os.path.join(KEYWORDS_DIR, name)
     if not os.path.exists(path):
-        return []
+        return {}
+    clusters: dict[str, list[str]] = {}
+    current = "Общее"
     with open(path, encoding="utf-8") as f:
-        return [line.strip() for line in f if line.strip() and not line.startswith("#")]
+        for raw in f:
+            line = raw.strip()
+            if not line:
+                continue
+            if line.startswith("##"):
+                current = line.lstrip("#").strip() or "Общее"
+                clusters.setdefault(current, [])
+            elif not line.startswith("#"):
+                clusters.setdefault(current, []).append(line)
+    return {k: v for k, v in clusters.items() if v}
+
+
+def load_keywords(direction: str) -> list[str]:
+    words: list[str] = []
+    for phrases in load_keyword_clusters(direction).values():
+        words.extend(phrases)
+    return list(dict.fromkeys(words))
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"\s+", " ", (s or "").strip(" -•\t\"«»[]").lower().replace("ё", "е"))
+
+
+def _fallback_pick(clusters: dict[str, list[str]], text: str) -> dict | None:
+    """Если модель ответила не по списку: кластер и фразы по совпадению слов с текстом."""
+    t = _norm(text)
+    best, best_score = None, -1
+    for name, phrases in clusters.items():
+        if name == "Общее":
+            continue
+        score = sum(t.count(_norm(p)) * 3 + sum(1 for w in _norm(p).split() if len(w) > 3 and w in t) for p in phrases)
+        if score > best_score:
+            best, best_score = name, score
+    if best is None or best_score <= 0:
+        return None
+    ranked = sorted(clusters[best], key=lambda p: -(t.count(_norm(p)) * 3 + sum(1 for w in _norm(p).split() if len(w) > 3 and w in t)))
+    return {"cluster": best, "main": ranked[0], "related": ranked[1:4], "checked": False}
+
+
+def _validate_pick(clusters: dict[str, list[str]], cluster: str, main: str, related: list[str]) -> dict | None:
+    by_name = {_norm(k): k for k in clusters}
+    name = by_name.get(_norm(cluster))
+    if not name or name == "Общее":
+        return None
+    own = {_norm(p): p for p in clusters[name]}
+    common = {_norm(p): p for p in clusters.get("Общее", [])}
+    main_ok = own.get(_norm(main))
+    if not main_ok:
+        return None
+    rel: list[str] = []
+    used_common = False
+    for r in related:
+        key = _norm(r)
+        if key in own and own[key] != main_ok and own[key] not in rel:
+            rel.append(own[key])
+        elif key in common and not used_common:
+            rel.append(common[key])
+            used_common = True
+    if len(rel) < 2:
+        for p in clusters[name]:
+            if p != main_ok and p not in rel:
+                rel.append(p)
+            if len(rel) >= 2:
+                break
+    return {"cluster": name, "main": main_ok, "related": rel[:4], "checked": True}
+
+
+async def pick_keywords_for_scripts(direction: str, scripts: list[str], topic: str = "") -> list[dict | None]:
+    """Каждому сценарию: одна главная фраза и 2–4 близкие из одного кластера файла ключевых слов."""
+    clusters = load_keyword_clusters(direction)
+    if not clusters or not scripts:
+        return []
+    listing = "\n".join(f"{name}: " + "; ".join(phrases) for name, phrases in clusters.items())
+    numbered = "\n\n".join(f"СЦЕНАРИЙ {i}\n{s[:1500]}" for i, s in enumerate(scripts, 1))
+    parsed: dict[int, dict] = {}
+    try:
+        answer = await ask_gemini(KEYWORD_PICK_PROMPT.format(clusters=listing, scripts=numbered))
+        for block in re.split(r"(?im)^\s*СЦЕНАРИЙ\s+(?=\d)", answer):
+            m = re.match(r"(\d+)", block)
+            if not m:
+                continue
+            cl = re.search(r"(?im)^\s*Кластер\s*:\s*(.+)$", block)
+            mn = re.search(r"(?im)^\s*Главная\s*:\s*(.+)$", block)
+            rl = re.search(r"(?im)^\s*Близкие\s*:\s*(.+)$", block)
+            if not (cl and mn):
+                continue
+            related = [x for x in re.split(r"[;,]", rl.group(1)) if x.strip()] if rl else []
+            ok = _validate_pick(clusters, cl.group(1), mn.group(1), related)
+            if ok:
+                parsed[int(m.group(1))] = ok
+    except Exception as e:
+        logger.error(f"Подбор ключевых слов: {e}")
+    return [parsed.get(i) or _fallback_pick(clusters, f"{topic}\n{s}") for i, s in enumerate(scripts, 1)]
+
+
+def format_keywords(pick: dict | None) -> str:
+    if not pick:
+        return ""
+    note = "" if pick.get("checked") else " (подобрано по совпадению слов, проверьте)"
+    return (f"🔑 Главная фраза — в первую строку подписи: {pick['main']}\n"
+            f"Близкие: {', '.join(pick['related'])}\n"
+            f"Кластер: {pick['cluster']}{note}")
 
 
 def load_cta_words() -> list[str]:
@@ -282,23 +386,25 @@ def split_variants(text: str) -> list[str]:
     return parts[:3] if len(parts) >= 2 else [text.strip()]
 
 
-async def send_keywords_file(chat_id: int, direction: str, text: str, label: str) -> None:
-    """К каждой публикации — отдельный файл с ключевыми словами ниши."""
-    words = load_keywords(direction)
-    if not words:
+async def send_keywords_file(chat_id: int, label: str, topic: str, picks: list[dict]) -> None:
+    """Отдельный файл к публикации: по каждому сценарию главная фраза и 2–4 близкие."""
+    picks = [p for p in picks if p]
+    if not picks:
         return
-    try:
-        picked = await ask_gemini(KEYWORDS_PROMPT.format(keywords="\n".join(words), text=text[:3000]))
-        allowed = {w.lower() for w in words}
-        lines = [l.strip(" -•\t") for l in picked.splitlines()]
-        lines = [l for l in lines if l.lower() in allowed] or words[:15]
-    except Exception:
-        lines = words[:15]
-    data = ("\n".join(dict.fromkeys(lines)) + "\n").encode("utf-8")
+    lines = [f"Ключевые слова к теме {label}", topic[:300], ""]
+    for n, p in enumerate(picks, 1):
+        lines += [f"Сценарий {n}", f"Кластер: {p['cluster']}",
+                  f"Главная фраза (первая строка подписи): {p['main']}",
+                  "Близкие: " + "; ".join(p["related"])]
+        if not p.get("checked"):
+            lines.append("Подобрано по совпадению слов, проверьте.")
+        lines.append("")
+    lines.append("Спрос по фразам ещё не проверен (статус «моя оценка»).")
+    data = ("\n".join(lines) + "\n").encode("utf-8")
     await bot.send_document(
         chat_id,
         BufferedInputFile(data, filename=f"keywords_{label}.txt"),
-        caption="🔑 Ключевые слова к этой публикации",
+        caption="🔑 Ключевые слова к сценариям: главная фраза и близкие",
     )
 
 
@@ -332,11 +438,15 @@ async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -
             f"Ниже три сценария Reels на выбор, карусель для Instagram и ключевые слова.",
             disable_web_page_preview=True,
         )
+        picks = await pick_keywords_for_scripts(direction, variants, topic)
         for n, variant in enumerate(variants, 1):
             draft_id = str(random.randint(100000, 999999))
+            pick = picks[n - 1] if n - 1 < len(picks) else None
             DRAFTS[draft_id] = {"topic": topic, "script": variant, "row_id": row_id,
-                                "carousel": carousel, "rd_id": rd_id, "direction": direction}
-            parts = _chunks(f"🎬 Сценарий {n} из {len(variants)}:\n\n{variant}")
+                                "carousel": carousel, "rd_id": rd_id, "direction": direction,
+                                "keywords": pick}
+            kw = format_keywords(pick)
+            parts = _chunks(f"🎬 Сценарий {n} из {len(variants)}:\n\n{variant}" + (f"\n\n{kw}" if kw else ""))
             for i, part in enumerate(parts):
                 kb = None
                 if i == len(parts) - 1:
@@ -355,17 +465,21 @@ async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -
                     [InlineKeyboardButton(text="⏭ Пропустить тему", callback_data=f"skip:{skip_id}")],
                 ])
             await bot.send_message(chat_id, part, reply_markup=kb)
-        await send_keywords_file(chat_id, direction, f"{topic}\n{variants[0]}\n{carousel}", rd_id or "post")
+        await send_keywords_file(chat_id, rd_id or "post", topic, picks)
         done += 1
     return done
 
 
 async def regenerate_three(chat_id: int, draft: dict) -> None:
     raw = await ask_gemini(THREE_SCRIPTS_PROMPT.format(topic=draft["topic"], **prompt_hints(draft.get("direction", ""))))
-    for n, variant in enumerate(split_variants(raw), 1):
+    variants = split_variants(raw)
+    picks = await pick_keywords_for_scripts(draft.get("direction", ""), variants, draft.get("topic", ""))
+    for n, variant in enumerate(variants, 1):
         draft_id = str(random.randint(100000, 999999))
-        DRAFTS[draft_id] = {**draft, "script": variant}
-        for i, part in enumerate(parts := _chunks(f"🎬 Новый сценарий {n}:\n\n{variant}")):
+        pick = picks[n - 1] if n - 1 < len(picks) else None
+        DRAFTS[draft_id] = {**draft, "script": variant, "keywords": pick}
+        kw = format_keywords(pick)
+        for i, part in enumerate(parts := _chunks(f"🎬 Новый сценарий {n}:\n\n{variant}" + (f"\n\n{kw}" if kw else ""))):
             kb = InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text=f"✅ Взять сценарий {n} в продакшн", callback_data=f"prod:{draft_id}")],
             ]) if i == len(parts) - 1 else None
