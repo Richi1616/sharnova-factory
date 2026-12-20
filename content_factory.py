@@ -150,10 +150,23 @@ async def transcribe_audio(file_bytes: bytes, mime_type: str = "audio/ogg") -> s
             os.remove(tmp_path)
 
 
+def sheet_safe(value):
+    """Текст для ячейки таблицы. Таблица читает текст, начинающийся с = + - @, как формулу и
+    показывает #ERROR!, поэтому такой текст начинается с апострофа (в ячейке он не виден).
+    Разделители «=== ВАРИАНТ N ===» заменяются на «ВАРИАНТ N:»."""
+    if not isinstance(value, str):
+        return value
+    text = re.sub(r"=+\s*ВАРИАНТ\s*(\d+)\s*=+", r"ВАРИАНТ \1:", value)
+    if text[:1] in ("=", "+", "-", "@"):
+        text = "'" + text
+    return text
+
+
 async def sheet_call(params: dict) -> dict:
     """Запрос к скрипту таблицы Content_Factory_Structure (у скрипта есть только doGet)."""
     if not GSHEET_URL:
         return {}
+    params = {k: (v if k in ("action", "id", "status") else sheet_safe(v)) for k, v in params.items()}
     try:
         async with aiohttp.ClientSession() as session:
             async with session.get(
