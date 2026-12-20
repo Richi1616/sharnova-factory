@@ -252,6 +252,31 @@ def load_keywords(direction: str) -> list[str]:
         return [line.strip() for line in f if line.strip() and not line.startswith("#")]
 
 
+def load_cta_words() -> list[str]:
+    path = os.path.join(KEYWORDS_DIR, "cta_words.txt")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [line.strip() for line in f if line.strip() and not line.startswith("#")]
+
+
+def prompt_hints(direction: str) -> dict:
+    """Подсказки для призыва и хештегов: только утверждённые слова, без выдуманных лид-магнитов."""
+    cta = load_cta_words()
+    cta_hint = (
+        "подписка на Telegram-канал @sekret_bazi или кодовое слово в директ, только одно из этих: " + ", ".join(cta)
+        if cta else
+        "только подписка на Telegram-канал @sekret_bazi; не предлагай кодовых слов и не обещай прислать схему или подарок"
+    )
+    words = load_keywords(direction)
+    hashtag_hint = (
+        "только из этого списка ключевых слов, записанных слитно со знаком #: " + ", ".join(words[:60])
+        if words else
+        "простые понятные русские хештеги по теме, без выдуманных словосочетаний"
+    )
+    return {"cta_hint": cta_hint, "hashtag_hint": hashtag_hint}
+
+
 def split_variants(text: str) -> list[str]:
     parts = [p.strip() for p in re.split(r"=+\s*ВАРИАНТ\s*\d+\s*=+", text) if p.strip()]
     return parts[:3] if len(parts) >= 2 else [text.strip()]
@@ -289,9 +314,10 @@ async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -
         metrics = item.get("metrics", "")
         direction = item.get("direction", "Метафизика")
         try:
-            raw = await ask_gemini(THREE_SCRIPTS_PROMPT.format(topic=f"{topic}\nИсточник: {metrics}"))
+            hints = prompt_hints(direction)
+            raw = await ask_gemini(THREE_SCRIPTS_PROMPT.format(topic=f"{topic}\nИсточник: {metrics}", **hints))
             variants = split_variants(raw)
-            carousel = await ask_gemini(CAROUSEL_PROMPT.format(script=variants[0]))
+            carousel = await ask_gemini(CAROUSEL_PROMPT.format(script=variants[0], **hints))
         except Exception as e:
             logger.error(f"Не удалось написать материалы по {rd_id}: {e}")
             await bot.send_message(chat_id, f"⚠️ Тема {rd_id} из радара: не удалось написать сценарии ({str(e)[:150]}). Тема отмечена «В_работе» в RADAR_INBOX.")
@@ -335,7 +361,7 @@ async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -
 
 
 async def regenerate_three(chat_id: int, draft: dict) -> None:
-    raw = await ask_gemini(THREE_SCRIPTS_PROMPT.format(topic=draft["topic"]))
+    raw = await ask_gemini(THREE_SCRIPTS_PROMPT.format(topic=draft["topic"], **prompt_hints(draft.get("direction", ""))))
     for n, variant in enumerate(split_variants(raw), 1):
         draft_id = str(random.randint(100000, 999999))
         DRAFTS[draft_id] = {**draft, "script": variant}
