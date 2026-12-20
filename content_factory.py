@@ -82,12 +82,24 @@ def is_authorized(user_id: int) -> bool:
 # Запасная модель Gemini (необязательно): имя модели в переменной GEMINI_FALLBACK_MODEL.
 # Пусто — запасной модели нет, повторяем только основную.
 FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "").strip()
-GEMINI_RETRY_PAUSES = (5, 15)  # паузы между тремя попытками, секунды
+GEMINI_RETRY_PAUSES = (10, 30)  # паузы между тремя попытками, секунды (нарастают)
+
+_TEMPORARY_MARKS = ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "OVERLOADED", "HIGH DEMAND",
+                    "504", "DEADLINE_EXCEEDED", "TIMEOUT", "TIMED OUT", "500 INTERNAL", "CONNECTION")
 
 
 def _is_temporary_error(e: Exception) -> bool:
-    text = str(e).upper()
-    return any(mark in text for mark in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "OVERLOADED", "HIGH DEMAND"))
+    if isinstance(e, (TimeoutError, asyncio.TimeoutError, ConnectionError)):
+        return True
+    text = f"{type(e).__name__} {e}".upper()
+    return any(mark in text for mark in _TEMPORARY_MARKS)
+
+
+def human_error(e: Exception) -> str:
+    """Понятное объяснение ошибки по-русски; технические подробности остаются в журнале сервиса."""
+    if _is_temporary_error(e):
+        return "Gemini сейчас перегружен или не ответил вовремя, три попытки не прошли"
+    return "Gemini вернул ошибку, подробности в журнале сервиса"
 
 
 async def ask_gemini(prompt: str) -> str:
@@ -433,10 +445,11 @@ async def send_keywords_file(chat_id: int, label: str, topic: str, picks: list[d
     )
 
 
-# Темы, которые не удалось обработать из-за перегрузки Gemini. Скрипт таблицы умеет менять статус
-# только во вкладке CONTENT_FACTORY, поэтому тема хранится здесь и берётся первой при следующем /radar
-# или утреннем запуске. После перезапуска сервиса очередь пустеет.
+# Запасная очередь в памяти бота: если таблица не приняла тему обратно, тема ждёт здесь
+# и берётся первой при следующем запуске. После перезапуска сервиса эта очередь пустеет.
 RETRY_QUEUE: list[dict] = []
+# Последний запуск остановился из-за перегрузки Gemini: утренний автопилот повторит позже.
+LAST_RUN = {"overloaded": False}
 
 
 async def next_radar_item() -> dict:
@@ -445,13 +458,27 @@ async def next_radar_item() -> dict:
     return await sheet_call({"action": "pull_radar"})
 
 
+async def return_topic_to_queue(item: dict) -> str:
+    """Скрипт таблицы не умеет возвращать статус строки RADAR_INBOX, поэтому тема добавляется
+    заново строкой со статусом «Новый». Возвращает новый номер темы или пустую строку."""
+    res = await sheet_call({
+        "action": "push_radar",
+        "direction": item.get("direction", "Метафизика"),
+        "topic": item.get("topic", ""),
+        "metrics": item.get("metrics", ""),
+    })
+    if res.get("status") == "ok" and res.get("id"):
+        return str(res["id"])
+    if not any(q.get("id") == item.get("id") for q in RETRY_QUEUE):
+        RETRY_QUEUE.append(item)
+    return ""
+
+
 async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -> int:
     """Забирает новые темы радара: три сценария Reels на выбор, карусель, ключевые слова."""
     done = 0
-    failed_now: set[str] = set()
+    LAST_RUN["overloaded"] = False
     for _ in range(max(0, limit)):
-        if RETRY_QUEUE and RETRY_QUEUE[0].get("id") in failed_now:
-            break  # эту тему только что не удалось написать — не крутим её по кругу
         item = await next_radar_item()
         if item.get("status") != "ok":
             break
@@ -466,22 +493,23 @@ async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -
             carousel = await ask_gemini(CAROUSEL_PROMPT.format(script=variants[0], **hints))
         except Exception as e:
             logger.error(f"Не удалось написать материалы по {rd_id}: {e}")
+            short_topic = topic[:120] + ("…" if len(topic) > 120 else "")
             if _is_temporary_error(e):
-                if not any(q.get("id") == rd_id for q in RETRY_QUEUE):
-                    RETRY_QUEUE.append(item)
-                failed_now.add(rd_id)
-                kb = InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="🔁 Повторить тему", callback_data=f"retryrd:{rd_id}")],
-                ])
+                new_id = await return_topic_to_queue(item)
+                where = (f"Тема снова в очереди со статусом «Новый» под номером {new_id}."
+                         if new_id else "Тема сохранена у бота и пойдёт первой при следующем запуске.")
                 await bot.send_message(
                     chat_id,
-                    f"⏳ Тема {rd_id}: Gemini сейчас перегружен, три попытки не прошли. "
-                    f"Тема сохранена и пойдёт первой при следующем /radar или утреннем запуске. "
-                    f"Можно повторить кнопкой через несколько минут.",
-                    reply_markup=kb,
+                    f"⏳ Тема {rd_id} не написана: {human_error(e)}.\n«{short_topic}»\n\n"
+                    f"{where} Отправьте /radar через 10–15 минут; утренний запуск тоже повторит её сам.",
                 )
-            else:
-                await bot.send_message(chat_id, f"⚠️ Тема {rd_id} из радара: не удалось написать сценарии ({str(e)[:150]}). Тема отмечена «В_работе» в RADAR_INBOX.")
+                LAST_RUN["overloaded"] = True
+                break  # Gemini перегружен: остальные темы не трогаем, они остаются «Новый»
+            await bot.send_message(
+                chat_id,
+                f"⚠️ Тема {rd_id} не написана: {human_error(e)}.\n«{short_topic}»\n"
+                f"В RADAR_INBOX она осталась со статусом «В_работе».",
+            )
             continue
         row_id = await save_to_gsheet(
             topic, raw, status="На согласовании",
@@ -541,6 +569,10 @@ async def regenerate_three(chat_id: int, draft: dict) -> None:
             await bot.send_message(chat_id, part, reply_markup=kb)
 
 
+AUTOPILOT_RETRIES = 3          # сколько раз утренний запуск повторяет попытку при перегрузке Gemini
+AUTOPILOT_RETRY_MINUTES = 30   # пауза между повторами, минуты
+
+
 async def radar_autopilot():
     if not ALLOWED_USER_ID or not GSHEET_URL:
         logger.info("Автопилот радара выключен: нет ADMIN_CHAT_ID или адреса таблицы")
@@ -554,7 +586,12 @@ async def radar_autopilot():
         await asyncio.sleep((run_at - now).total_seconds())
         try:
             count = await process_radar_inbox(chat_id)
-            if count == 0:
+            retries = 0
+            while LAST_RUN["overloaded"] and retries < AUTOPILOT_RETRIES and count < RADAR_TOPICS_PER_DAY:
+                retries += 1
+                await asyncio.sleep(AUTOPILOT_RETRY_MINUTES * 60)
+                count += await process_radar_inbox(chat_id, limit=RADAR_TOPICS_PER_DAY - count)
+            if count == 0 and not LAST_RUN["overloaded"]:
                 await bot.send_message(chat_id, "📭 Новых тем от радара сегодня нет.")
         except Exception as e:
             logger.error(f"Ошибка автопилота радара: {e}")
@@ -566,22 +603,13 @@ async def cmd_radar(message: types.Message):
         return
     wait_msg = await message.answer("📥 Забираю новые темы из радара...")
     count = await process_radar_inbox(message.chat.id)
-    await wait_msg.edit_text(f"Готово: тем из радара обработано {count}." if count else "📭 Новых тем от радара нет.")
-
-
-@dp.callback_query(F.data.startswith("retryrd:"))
-async def cb_retry_radar(callback: types.CallbackQuery):
-    if not is_authorized(callback.from_user.id):
-        return
-    rd_id = callback.data.split(":", 1)[1]
-    idx = next((i for i, q in enumerate(RETRY_QUEUE) if q.get("id") == rd_id), None)
-    if idx is None:
-        await callback.answer("Эта тема уже обработана или бот перезапускался.", show_alert=True)
-        return
-    RETRY_QUEUE.insert(0, RETRY_QUEUE.pop(idx))
-    await callback.answer("Повторяю тему...")
-    await callback.message.edit_reply_markup(reply_markup=None)
-    await process_radar_inbox(callback.message.chat.id, limit=1)
+    if count:
+        text = f"Готово: тем из радара обработано {count}."
+    elif LAST_RUN["overloaded"]:
+        text = "⏳ Темы есть, но Gemini сейчас перегружен. Подробности ниже."
+    else:
+        text = "📭 Новых тем от радара нет."
+    await wait_msg.edit_text(text)
 
 
 @dp.callback_query(F.data.startswith("regen3:"))
@@ -798,7 +826,20 @@ async def cb_publish(callback: types.CallbackQuery):
         )
     except Exception as e:
         logger.error(f"Ошибка публикации в канал: {e}")
-        await callback.message.answer(f"❌ Ошибка при отправке в канал: `{e}`", parse_mode="Markdown")
+        await callback.message.answer("❌ Пост не отправлен в канал. Подробности в журнале сервиса; попробуйте ещё раз через несколько минут.")
+
+
+@dp.errors()
+async def on_error(event):
+    """Любая необработанная ошибка: в журнал подробно, Светлане — коротко по-русски."""
+    err = getattr(event, "exception", None)
+    logger.error(f"Необработанная ошибка: {err}")
+    if ALLOWED_USER_ID and err is not None:
+        try:
+            await bot.send_message(int(ALLOWED_USER_ID), f"⚠️ Не получилось выполнить действие: {human_error(err)}. Попробуйте ещё раз через несколько минут.")
+        except Exception:
+            pass
+    return True
 
 
 async def main():
