@@ -10,6 +10,7 @@ GUARD_RULES = """ПРАВИЛА БЕЗОПАСНЫХ ФОРМУЛИРОВОК (�
 - Никаких запугиваний и катастроф: нельзя «как уцелеть и разбогатеть», «теряются финансы», «лишает вас денег», «блокирует ваши деньги», «трамплин к богатству».
 - Эффект описывай как постепенный, накопительный, притягивающий: «со временем поддерживает», «помогает постепенно», «создаёт условия».
 - Без цен консультаций и разборов, без сумм в рублях и долларах.
+- Слово «деньги» в публичных текстах не используем ни в какой форме (деньги, денег, денежный): вместо него «благополучие», «процветание», «финансовое благополучие», «финансовый поток».
 - Запрещённые слова: курс, урок, обучение, школа, ученики, учитель, преподаватель, куратор, гарантия. Разрешено: практикум, авторские материалы, разбор, персональный помощник.
 """
 
@@ -17,6 +18,8 @@ _RESULT = r"(результат|измен|увидит|увидите|полу�
 _TIME = (r"(за\s+(одни\s+)?сутки|за\s+\d+\s*(час|сут|дн|ден|недел|минут|месяц)\w*|"
          r"через\s+(\d+\s*(час|сут|дн|ден|недел|минут|месяц)\w*|сутки|неделю|месяц|день)|"
          r"в\s+течение\s+(\d+\s*)?(час|сут|дн|недел)\w*|уже\s+(завтра|сегодня|утром)|в\s+тот\s+же\s+день)")
+
+MONEY_RULE = "слово «деньги»"
 
 PATTERNS = [
     ("срок результата", re.compile(rf"[^.!?\n]*{_TIME}[^.!?\n]*", re.I), re.compile(_RESULT, re.I)),
@@ -32,16 +35,19 @@ PATTERNS = [
     ("запугивание деньгами", re.compile(r"(лишает|лишит|блокирует|блокирую\w*|крад\w*|ворует|сжигает)\s+(вас\s+|ваши\s+|ваш\s+)?(финанс|денеж|деньг|денег|доход|поток)\w*", re.I), None),
     ("«ответит материально»", re.compile(r"ответит\s+материальн\w*", re.I), None),
     ("запрещённое слово", re.compile(r"\b(курс(?!ор)\w*|урок\w*|обучени\w*|обучать|обучу|школ[аыуеой]\w*|ученик\w*|учител\w*|преподавател\w*|куратор\w*)", re.I), None),
+    (MONEY_RULE, re.compile(r"\b(деньг\w*|денег|денежн\w*)", re.I), None),
     ("цена", re.compile(r"\d[\d\s]*\s*(₽|руб\w*|\$|usd|долл\w*)|(цена|стоимость)\s+(консультац|разбор|сесси)\w*", re.I), None),
 ]
 
 
-def find_violations(text: str) -> list[str]:
+def find_violations(text: str, include_money: bool = True) -> list[str]:
     """Список нарушений в тексте: «тип: фраза»."""
     found: list[str] = []
     if not text:
         return found
     for name, rx, need in PATTERNS:
+        if name == MONEY_RULE and not include_money:
+            continue
         for m in rx.finditer(text):
             frag = m.group(0).strip()
             if need is not None and not need.search(frag):
@@ -53,7 +59,39 @@ def find_violations(text: str) -> list[str]:
 
 
 def _sentence_bad(sentence: str) -> bool:
-    return bool(find_violations(sentence))
+    # слово «деньги» не повод удалять предложение: его заменяет replace_money
+    return bool(find_violations(sentence, include_money=False))
+
+
+_MONEY_FORMS = {"деньги": "благополучие", "денег": "благополучия", "деньгам": "благополучию",
+                "деньгами": "благополучием", "деньгах": "благополучии", "деньгу": "благополучие"}
+
+
+# устойчивые названия: дословная замена звучала бы неестественно
+_MONEY_SPECIAL = [
+    (r"\bденежн\w*\s+(дерев\w*)", lambda m: m.group(1) + " благополучия"),
+    (r"\bденежн(\w*)(\s+жаб\w*)", lambda m: "трёхлап" + m.group(1) + m.group(2)),
+]
+
+
+def _keep_case(src: str, dst: str) -> str:
+    if src.isupper() and len(src) > 1:
+        return dst.upper()
+    if src[:1].isupper():
+        return dst[:1].upper() + dst[1:]
+    return dst
+
+
+def replace_money(text: str) -> str:
+    """Бренд-правило: «деньги» → «благополучие», «денежный» → «финансовый» (с сохранением регистра)."""
+    if not text:
+        return text
+    for rx, fn in _MONEY_SPECIAL:
+        text = re.sub(rx, lambda m, f=fn: _keep_case(m.group(0), f(m).lower()), text, flags=re.I)
+    text = re.sub(r"\b(деньги|денег|деньгами|деньгам|деньгах|деньгу)\b",
+                  lambda m: _keep_case(m.group(0), _MONEY_FORMS[m.group(0).lower()]), text, flags=re.I)
+    text = re.sub(r"\bденежн(\w*)", lambda m: _keep_case(m.group(0), "финансов" + m.group(1).lower()), text, flags=re.I)
+    return text
 
 
 def drop_violations(text: str) -> str:
@@ -73,8 +111,13 @@ def drop_violations(text: str) -> str:
         kept = [p for p in parts if not _sentence_bad(p)]
         if kept:
             out_lines.append(" ".join(kept))
-    result = "\n".join(out_lines)
+    result = replace_money("\n".join(out_lines))
     return re.sub(r"\n{3,}", "\n\n", result).strip()
+
+
+def clean_text(text: str) -> str:
+    """Чистка короткого текста (хук, подпись, тема) без обращения к Gemini."""
+    return drop_violations(text or "")
 
 
 REWRITE_PROMPT = """Перепиши текст ниже, сохранив смысл, структуру, разметку и длину, но убрав нарушения правил.
