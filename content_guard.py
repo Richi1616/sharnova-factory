@@ -11,6 +11,7 @@ GUARD_RULES = """ПРАВИЛА БЕЗОПАСНЫХ ФОРМУЛИРОВОК (�
 - Эффект описывай как постепенный, накопительный, притягивающий: «со временем поддерживает», «помогает постепенно», «создаёт условия».
 - Без цен консультаций и разборов, без сумм в рублях и долларах.
 - Слово «деньги» в публичных текстах не используем ни в какой форме (деньги, денег, денежный): вместо него «благополучие», «процветание», «финансовое благополучие», «финансовый поток».
+- Автор — женщина: от первого лица только женский род («думала», «видела», «поняла»).
 - Имя и фамилию автора не пишем нигде (ни «Светлана», ни фамилию), название бренда SHARNOVA и хештег #SHARNOVA тоже не пишем: текст безличный, о себе — «мастер-практик» или через @sekret_bazi.
 - Запрещённые слова: курс, урок, обучение, школа, ученики, учитель, преподаватель, куратор, гарантия. Разрешено: практикум, авторские материалы, разбор, персональный помощник.
 """
@@ -23,6 +24,15 @@ _TIME = (r"(за\s+(одни\s+)?сутки|за\s+\d+\s*(час|сут|дн|д�
 MONEY_RULE = "слово «деньги»"
 NAME_RULE = "имя автора"
 BRAND_RULE = "название бренда"
+GENDER_RULE = "мужской род от первого лица"
+_ADV = r"(?:уже|долго|тоже|часто|раньше|не|всегда|когда-то|давно|сначала|только|лично|честно|сразу|впервые|никогда|снова|ещё|тогда)"
+_MASC_RX = re.compile(r"\b(я)((?:\s+" + _ADV + r")*)\s+([а-яё]+(?:ал|ял|ил|ел|ыл|ул|ёл))\b(?!\s*-)", re.I)
+# существительные на -ал/-ил/-ел, которые не глаголы: «я материал не нашла»
+_NOT_VERBS = {"материал", "канал", "сериал", "финал", "сигнал", "журнал", "идеал", "капитал", "ритуал", "интервал",
+              "персонал", "потенциал", "арсенал", "металл", "фестиваль", "бокал", "зал", "вокал", "портал", "минерал",
+              "генерал", "профиль", "стиль", "автомобиль", "крокодил", "уровень", "отдел", "предел", "раздел", "пробел",
+              "хмель", "дизель", "тоннель", "отель", "модель", "цель", "апрель", "ангел", "пепел", "котел", "котёл",
+              "орёл", "осёл", "стул", "аул", "гул", "мул", "пыл", "тыл", "ил"}
 _BRAND_RX = re.compile(r"(?<![@\w.])#?sharnova(?![\w.]*\.\w)\w*", re.I)
 _NAME_RX = re.compile(r"\b(Светлан[аыеуо]й?|Шарнов(а|ой|у|ою|ым|ых|е)?)\b", re.I)
 
@@ -42,6 +52,7 @@ PATTERNS = [
     ("запрещённое слово", re.compile(r"\b(курс(?!ор)\w*|урок\w*|обучени\w*|обучать|обучу|школ[аыуеой]\w*|ученик\w*|учител\w*|преподавател\w*|куратор\w*)", re.I), None),
     (NAME_RULE, _NAME_RX, None),
     (BRAND_RULE, _BRAND_RX, None),
+    (GENDER_RULE, _MASC_RX, None),
     (MONEY_RULE, re.compile(r"\b(деньг\w*|денег|денежн\w*)", re.I), None),
     ("цена", re.compile(r"\d[\d\s]*\s*(₽|руб\w*|\$|usd|долл\w*)|(цена|стоимость)\s+(консультац|разбор|сесси)\w*", re.I), None),
 ]
@@ -53,10 +64,12 @@ def find_violations(text: str, include_money: bool = True) -> list[str]:
     if not text:
         return found
     for name, rx, need in PATTERNS:
-        if name in (MONEY_RULE, NAME_RULE, BRAND_RULE) and not include_money:
+        if name in (MONEY_RULE, NAME_RULE, BRAND_RULE, GENDER_RULE) and not include_money:
             continue
         for m in rx.finditer(text):
             frag = m.group(0).strip()
+            if name == GENDER_RULE and m.group(3).lower() in _NOT_VERBS:
+                continue
             if need is not None and not need.search(frag):
                 continue
             item = f"{name}: {frag[:80]}"
@@ -141,6 +154,21 @@ _FULL_NAME = re.compile(r"(?P<pre>\b" + _PRACT + r"[\s,]*)?\b(?:Светлан(?
                         r"(?:\s+Шарнов\w*)?|Шарнов\w*)\b(?P<post>\s*,?\s*" + _PRACT + r")?", re.I)
 
 
+def replace_gender(text: str) -> str:
+    """Автор — женщина: «я думал» → «я думала», «я пришёл» → «я пришла»."""
+    if not text:
+        return text
+
+    def sub(m):
+        verb = m.group(3)
+        if verb.lower() in _NOT_VERBS:
+            return m.group(0)
+        fem = verb[:-2] + "ла" if verb.lower().endswith("ёл") else verb + "а"
+        return m.group(1) + m.group(2) + " " + _keep_case(verb, fem.lower()) if verb[:1].isupper() else m.group(1) + m.group(2) + " " + fem
+
+    return _MASC_RX.sub(sub, text)
+
+
 def replace_brand(text: str) -> str:
     """Решение Светланы 21.12: SHARNOVA и #SHARNOVA в публичных текстах не пишем."""
     if not text:
@@ -209,7 +237,7 @@ def drop_violations(text: str) -> str:
         kept = [p for p in parts if not _sentence_bad(p)]
         if kept:
             out_lines.append(" ".join(kept))
-    result = replace_brand(replace_name(replace_money("\n".join(out_lines))))
+    result = replace_gender(replace_brand(replace_name(replace_money("\n".join(out_lines)))))
     return re.sub(r"\n{3,}", "\n\n", result).strip()
 
 

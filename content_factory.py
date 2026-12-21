@@ -31,6 +31,8 @@ from prompts_kb import (
     IDEA_PROMPT,
     POST_PROMPT,
     TECH_PROMPT,
+    FACTS_AI,
+    FACTS_META,
     clean_words,
 )
 
@@ -474,7 +476,23 @@ def prompt_hints(direction: str) -> dict:
         if words else
         "простые понятные русские хештеги по теме, без выдуманных словосочетаний"
     )
-    return {"cta_hint": cta_hint, "hashtag_hint": hashtag_hint}
+    facts = FACTS_AI if "ИИ" in (direction or "") else FACTS_META
+    return {"cta_hint": cta_hint, "hashtag_hint": hashtag_hint, "facts": facts}
+
+
+def _same_case(src: str, dst: str) -> str:
+    return dst[:1].upper() + dst[1:] if src[:1].isupper() else dst
+
+
+def fix_direction(text: str, direction: str) -> str:
+    """В темах ИИ стаж «с 2013 года» не к месту: он относится к китайской метафизике."""
+    if "ИИ" not in (direction or "") or "2013" not in (text or ""):
+        return text
+    text = re.sub(r"(?i)\bпрактику(?:ю|ет)\s+с\s+2013\s+года",
+                  lambda m: _same_case(m.group(0), "внедряю ИИ на практике"), text)
+    text = re.sub(r"(?i)\bмастер-практик\w*\s+с\s+2013\s+года",
+                  lambda m: _same_case(m.group(0), "практик внедрения ИИ"), text)
+    return re.sub(r"(?i)\s*,?\s*с\s+2013\s+года", "", text)
 
 
 def split_variants(text: str) -> list[str]:
@@ -691,8 +709,8 @@ async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -
         try:
             hints = prompt_hints(direction)
             raw = await ask_gemini(THREE_SCRIPTS_PROMPT.format(topic=f"{topic}\nИсточник: {metrics}", **hints))
-            variants = split_variants(raw)
-            carousel = await ask_gemini(CAROUSEL_PROMPT.format(script=variants[0], **hints))
+            variants = [fix_direction(v, direction) for v in split_variants(raw)]
+            carousel = fix_direction(await ask_gemini(CAROUSEL_PROMPT.format(script=variants[0], **hints)), direction)
         except Exception as e:
             logger.error(f"Не удалось написать материалы по {rd_id}: {e}")
             short_topic = topic[:120] + ("…" if len(topic) > 120 else "")
@@ -763,7 +781,7 @@ async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -
 
 async def regenerate_three(chat_id: int, draft: dict) -> None:
     raw = await ask_gemini(THREE_SCRIPTS_PROMPT.format(topic=draft["topic"], **prompt_hints(draft.get("direction", ""))))
-    variants = split_variants(raw)
+    variants = [fix_direction(v, draft.get("direction", "")) for v in split_variants(raw)]
     picks = await pick_keywords_for_scripts(draft.get("direction", ""), variants, draft.get("topic", ""))
     for n, variant in enumerate(variants, 1):
         draft_id = str(random.randint(100000, 999999))
