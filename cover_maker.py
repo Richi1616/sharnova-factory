@@ -69,7 +69,7 @@ def build_fallback_brand_cover(post_text: str) -> bytes:
         font_title = ImageFont.load_default()
         font_sub = ImageFont.load_default()
 
-    draw.text((width // 2, 480), "SHARNOVA", fill=accent_color, font=font_brand, anchor="mm")
+    draw.text((width // 2, 480), "@sekret_bazi", fill=accent_color, font=font_brand, anchor="mm")
 
     wrapped = textwrap.fill(headline, width=24)
     draw.multiline_text(

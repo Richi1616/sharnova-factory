@@ -11,6 +11,7 @@ GUARD_RULES = """ПРАВИЛА БЕЗОПАСНЫХ ФОРМУЛИРОВОК (�
 - Эффект описывай как постепенный, накопительный, притягивающий: «со временем поддерживает», «помогает постепенно», «создаёт условия».
 - Без цен консультаций и разборов, без сумм в рублях и долларах.
 - Слово «деньги» в публичных текстах не используем ни в какой форме (деньги, денег, денежный): вместо него «благополучие», «процветание», «финансовое благополучие», «финансовый поток».
+- Имя и фамилию автора не пишем нигде (ни «Светлана», ни фамилию), название бренда SHARNOVA и хештег #SHARNOVA тоже не пишем: текст безличный, о себе — «мастер-практик» или через @sekret_bazi.
 - Запрещённые слова: курс, урок, обучение, школа, ученики, учитель, преподаватель, куратор, гарантия. Разрешено: практикум, авторские материалы, разбор, персональный помощник.
 """
 
@@ -20,6 +21,10 @@ _TIME = (r"(за\s+(одни\s+)?сутки|за\s+\d+\s*(час|сут|дн|д�
          r"в\s+течение\s+(\d+\s*)?(час|сут|дн|недел)\w*|уже\s+(завтра|сегодня|утром)|в\s+тот\s+же\s+день)")
 
 MONEY_RULE = "слово «деньги»"
+NAME_RULE = "имя автора"
+BRAND_RULE = "название бренда"
+_BRAND_RX = re.compile(r"(?<![@\w.])#?sharnova(?![\w.]*\.\w)\w*", re.I)
+_NAME_RX = re.compile(r"\b(Светлан[аыеуо]й?|Шарнов(а|ой|у|ою|ым|ых|е)?)\b", re.I)
 
 PATTERNS = [
     ("срок результата", re.compile(rf"[^.!?\n]*{_TIME}[^.!?\n]*", re.I), re.compile(_RESULT, re.I)),
@@ -35,6 +40,8 @@ PATTERNS = [
     ("запугивание деньгами", re.compile(r"(лишает|лишит|блокирует|блокирую\w*|крад\w*|ворует|сжигает)\s+(вас\s+|ваши\s+|ваш\s+)?(финанс|денеж|деньг|денег|доход|поток)\w*", re.I), None),
     ("«ответит материально»", re.compile(r"ответит\s+материальн\w*", re.I), None),
     ("запрещённое слово", re.compile(r"\b(курс(?!ор)\w*|урок\w*|обучени\w*|обучать|обучу|школ[аыуеой]\w*|ученик\w*|учител\w*|преподавател\w*|куратор\w*)", re.I), None),
+    (NAME_RULE, _NAME_RX, None),
+    (BRAND_RULE, _BRAND_RX, None),
     (MONEY_RULE, re.compile(r"\b(деньг\w*|денег|денежн\w*)", re.I), None),
     ("цена", re.compile(r"\d[\d\s]*\s*(₽|руб\w*|\$|usd|долл\w*)|(цена|стоимость)\s+(консультац|разбор|сесси)\w*", re.I), None),
 ]
@@ -46,7 +53,7 @@ def find_violations(text: str, include_money: bool = True) -> list[str]:
     if not text:
         return found
     for name, rx, need in PATTERNS:
-        if name == MONEY_RULE and not include_money:
+        if name in (MONEY_RULE, NAME_RULE, BRAND_RULE) and not include_money:
             continue
         for m in rx.finditer(text):
             frag = m.group(0).strip()
@@ -126,6 +133,52 @@ def _money_nominative(m) -> str:
     return out
 
 
+# имя автора: «Светлана Шарнова» во всех падежах → «мастер-практик» в том же падеже
+_MASTER = {"а": "мастер-практик", "ы": "мастера-практика", "е": "мастеру-практику", "у": "мастера-практика",
+           "ой": "мастером-практиком", "ою": "мастером-практиком"}
+_PRACT = r"мастер\w*[-\s]практик\w*"
+_FULL_NAME = re.compile(r"(?P<pre>\b" + _PRACT + r"[\s,]*)?\b(?:Светлан(?P<end>ой|ою|а|ы|е|у)(?:\s+Александровн\w*)?"
+                        r"(?:\s+Шарнов\w*)?|Шарнов\w*)\b(?P<post>\s*,?\s*" + _PRACT + r")?", re.I)
+
+
+def replace_brand(text: str) -> str:
+    """Решение Светланы 21.12: SHARNOVA и #SHARNOVA в публичных текстах не пишем."""
+    if not text:
+        return text
+    text = re.sub(r"(?<![\w@])#sharnova\w*", "", text, flags=re.I)
+    text = re.sub(r"\bпод\s+sharnova(\s+ai)?\b", "под блог @sekret_bazi", text, flags=re.I)
+    text = re.sub(r"\b(бренд\w*\s+)?(?<![@\w.])sharnova(\s+ai)?\b(?!\.\w)", "@sekret_bazi", text, flags=re.I)
+    text = re.sub(r"(@sekret_bazi)(\W+@sekret_bazi)+", r"\1", text)
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    return re.sub(r"[ \t]+\n", "\n", text).strip(" \t") if text.strip() else text
+
+
+def replace_name(text: str) -> str:
+    """Правило Светланы: имя и фамилию в публичных текстах не пишем."""
+    if not text:
+        return text
+
+    def sub(m):
+        at_start = not text[:m.start()].strip() or bool(re.search(r"[.!?\n]\s*$", text[:m.start()]))
+        pre, post = m.group("pre"), m.group("post")
+        if pre:
+            return pre.rstrip(" ,") + ("" if not post else "")
+        if post:
+            word = post.strip(" ,")
+        else:
+            end = (m.group("end") or "").lower()
+            if not end:
+                return ""
+            word = _MASTER.get(end, "мастер-практик")
+        return word[:1].upper() + word[1:] if at_start else word[:1].lower() + word[1:]
+
+    text = _FULL_NAME.sub(sub, text)
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"\s+([,.!?:;])", r"\1", text)
+    text = re.sub(r"\(\s*\)", "", text)
+    return text
+
+
 def replace_money(text: str) -> str:
     """Бренд-правило: «деньги» → «благополучие», «денежный» → «финансовый» (с сохранением регистра)."""
     if not text:
@@ -156,7 +209,7 @@ def drop_violations(text: str) -> str:
         kept = [p for p in parts if not _sentence_bad(p)]
         if kept:
             out_lines.append(" ".join(kept))
-    result = replace_money("\n".join(out_lines))
+    result = replace_brand(replace_name(replace_money("\n".join(out_lines))))
     return re.sub(r"\n{3,}", "\n\n", result).strip()
 
 

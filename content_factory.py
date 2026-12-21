@@ -324,7 +324,7 @@ async def run_script_pipeline(message: types.Message, topic: str):
 
 
 async def generate_idea_by_category(message: types.Message, category: str = "any"):
-    wait_msg = await message.answer("💡 Подбираю сильную тему из базы знаний Светланы Шарновой...")
+    wait_msg = await message.answer("💡 Подбираю сильную тему из базы знаний...")
     if category == "meta":
         extra = "\nСТРОГОЕ УСЛОВИЕ: Придумай тему ТОЛЬКО по китайской метафизике (Фэн-шуй, Ба-цзы, число Гуа, 9 период)."
     elif category == "ai":
@@ -849,7 +849,7 @@ async def cmd_start(message: types.Message):
     if not is_authorized(message.from_user.id):
         return
     await message.answer(
-        "👋 **Контент-завод Светланы Шарновой готов к работе!**\n\n"
+        "👋 **Контент-завод готов к работе!**\n\n"
         "Выберите любой удобный способ запустить выпуск:\n\n"
         "1️⃣ **Нажмите кнопку ниже**, если хотите, чтобы ИИ сам придумал сильную тему и написал сценарий.\n"
         "2️⃣ **Напишите свою тему текстом** прямо в этот чат (например: _«Как активировать сектор богатства в 9 периоде»_).\n"
@@ -1056,7 +1056,7 @@ async def on_error(event):
 
 
 async def main():
-    logger.info("Запуск контент-завода Светланы Шарновой...")
+    logger.info("Запуск контент-завода...")
     await bot.set_my_commands(
         [
             types.BotCommand(command="start", description="Открыть главное меню и кнопки"),
