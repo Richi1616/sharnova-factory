@@ -20,6 +20,7 @@ from aiogram.types import (
 from dotenv import load_dotenv
 from google import genai
 
+from content_guard import drop_violations, find_violations, rewrite_prompt
 from cover_maker import generate_cover_image
 from prompts_kb import (
     CAROUSEL_PROMPT,
@@ -102,7 +103,31 @@ def human_error(e: Exception) -> str:
     return "Gemini вернул ошибку, подробности в журнале сервиса"
 
 
-async def ask_gemini(prompt: str) -> str:
+async def ask_gemini(prompt: str, guard: bool = True) -> str:
+    """Запрос к Gemini и проверка текста: обещания результата и сроков, запугивания, цены и
+    запрещённые слова сначала переписываются моделью, а то, что осталось, вырезается."""
+    text = await _gemini_raw(prompt)
+    if not guard:
+        return text
+    violations = find_violations(text)
+    if not violations:
+        return text
+    logger.warning(f"Проверка текста: нарушений {len(violations)}: {violations[:5]}")
+    try:
+        fixed = await _gemini_raw(rewrite_prompt(text, violations))
+    except Exception as e:
+        logger.warning(f"Переписать не удалось: {str(e)[:120]}")
+        fixed = text
+    if not fixed.strip():
+        fixed = text
+    left = find_violations(fixed)
+    if left:
+        logger.warning(f"После переписывания осталось {len(left)}, вырезаю: {left[:5]}")
+        fixed = drop_violations(fixed)
+    return fixed
+
+
+async def _gemini_raw(prompt: str) -> str:
     """Запрос к Gemini: при перегрузке (503) или лимите (429) три попытки с паузой, затем запасная модель, если задана."""
     models = [MODEL_NAME] + ([FALLBACK_MODEL] if FALLBACK_MODEL and FALLBACK_MODEL != MODEL_NAME else [])
     last_error: Exception | None = None
@@ -378,7 +403,7 @@ async def pick_keywords_for_scripts(direction: str, scripts: list[str], topic: s
     numbered = "\n\n".join(f"СЦЕНАРИЙ {i}\n{s[:1500]}" for i, s in enumerate(scripts, 1))
     parsed: dict[int, dict] = {}
     try:
-        answer = await ask_gemini(KEYWORD_PICK_PROMPT.format(clusters=listing, scripts=numbered))
+        answer = await ask_gemini(KEYWORD_PICK_PROMPT.format(clusters=listing, scripts=numbered), guard=False)
         for block in re.split(r"(?im)^\s*СЦЕНАРИЙ\s+(?=\d)", answer):
             m = re.match(r"(\d+)", block)
             if not m:
@@ -499,6 +524,8 @@ async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -
         topic = item.get("topic", "")
         metrics = item.get("metrics", "")
         direction = item.get("direction", "Метафизика")
+        if find_violations(topic):
+            topic = drop_violations(topic) or topic  # обещания из карточки не идут ни в подсказку, ни в чат
         try:
             hints = prompt_hints(direction)
             raw = await ask_gemini(THREE_SCRIPTS_PROMPT.format(topic=f"{topic}\nИсточник: {metrics}", **hints))
