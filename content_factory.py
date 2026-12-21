@@ -926,9 +926,47 @@ async def cb_idea_category(callback: types.CallbackQuery):
     await generate_idea_by_category(callback.message, category)
 
 
+VOICE_TAG = re.compile(r"\[voice:([A-Za-z0-9_-]{1,64})\]")
+
+
+def voice_reply_id(message: types.Message) -> str:
+    """ID ролика, если голосовое — ответ на просьбу Монтажёра «🎙 Прочитаете текст ролика…» со строкой [voice:ID]."""
+    reply = message.reply_to_message
+    if not reply or not reply.from_user or not reply.from_user.is_bot:
+        return ""
+    m = VOICE_TAG.search((reply.text or reply.caption or ""))
+    return m.group(1) if m else ""
+
+
+async def save_montage_voice(message: types.Message, vid: str) -> None:
+    """Голос Светланы для ролика: сохраняется в папку, которую раз в минуту читает Монтажёр."""
+    folder = os.path.join(os.path.dirname(FACTORY_OUT_DIR.rstrip("/")) if FACTORY_OUT_DIR else "", "voice")
+    if not FACTORY_OUT_DIR:
+        await message.answer("⚠️ Голос не сохранён: Монтажёр работает только на сервере.")
+        return
+    os.makedirs(folder, mode=0o750, exist_ok=True)
+    media = message.voice or message.audio
+    if (media.file_size or 0) > 20 * 1024 * 1024:
+        await message.answer("⚠️ Файл больше 20 МБ — бот такие не скачивает. Запишите голосовое покороче.")
+        return
+    file_info = await bot.get_file(media.file_id)
+    tmp = os.path.join(folder, f".{vid}.part")
+    await bot.download_file(file_info.file_path, tmp)
+    os.replace(tmp, os.path.join(folder, f"{vid}.ogg"))
+    await message.answer("Голос получен, ролик с вашим голосом соберу и пришлю.")
+
+
 @dp.message(F.voice | F.audio)
 async def handle_voice(message: types.Message):
     if not is_authorized(message.from_user.id):
+        return
+    vid = voice_reply_id(message)
+    if vid:
+        try:
+            await save_montage_voice(message, vid)
+        except Exception as e:
+            logger.error(f"Голос для ролика {vid}: {e}")
+            await message.answer("⚠️ Не получилось сохранить голос, попробуйте отправить ещё раз.")
         return
     wait_msg = await message.answer("🎙 Расшифровываю голосовое сообщение...")
     media = message.voice or message.audio
