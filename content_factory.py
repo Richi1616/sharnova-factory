@@ -485,14 +485,10 @@ def _same_case(src: str, dst: str) -> str:
 
 
 def fix_direction(text: str, direction: str) -> str:
-    """В темах ИИ стаж «с 2013 года» не к месту: он относится к китайской метафизике."""
-    if "ИИ" not in (direction or "") or "2013" not in (text or ""):
+    """Решение Светланы 21.12: стаж в автотекстах не упоминаем ни в каком направлении (страховка после проверки)."""
+    if not text or not find_violations(text):
         return text
-    text = re.sub(r"(?i)\bпрактику(?:ю|ет)\s+с\s+2013\s+года",
-                  lambda m: _same_case(m.group(0), "внедряю ИИ на практике"), text)
-    text = re.sub(r"(?i)\bмастер-практик\w*\s+с\s+2013\s+года",
-                  lambda m: _same_case(m.group(0), "практик внедрения ИИ"), text)
-    return re.sub(r"(?i)\s*,?\s*с\s+2013\s+года", "", text)
+    return drop_violations(text)
 
 
 def split_variants(text: str) -> list[str]:
