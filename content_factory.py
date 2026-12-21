@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 import logging
 import os
 import random
@@ -50,11 +51,31 @@ def get_env_any(*names: str, default: str = "") -> str:
     return default
 
 
-BOT_TOKEN = get_env_any("FACTORY_BOT_TOKEN", "BOT_TOKEN", "TELEGRAM_BOT_TOKEN")
-GEMINI_API_KEY = get_env_any("GEMINI_API_KEY", "GOOGLE_API_KEY")
-GSHEET_URL = get_env_any("GSHEET_FACTORY_URL", "GSHEET_URL")
+def get_credential(name: str) -> str:
+    """Ключ из systemd (LoadCredential) — так завод работает на сервере; на Railway берутся переменные окружения."""
+    d = os.getenv("CREDENTIALS_DIRECTORY", "")
+    if d:
+        path = os.path.join(d, name)
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                return f.read().strip()
+    return ""
+
+
+BOT_TOKEN = get_env_any("FACTORY_BOT_TOKEN", "BOT_TOKEN", "TELEGRAM_BOT_TOKEN") or get_credential("factory_token")
+GEMINI_API_KEY = get_env_any("GEMINI_API_KEY", "GOOGLE_API_KEY") or get_credential("gemini_key")
+GSHEET_URL = get_env_any("GSHEET_FACTORY_URL", "GSHEET_URL", "SHEET_URL")
+
+# Сервер: темы от Охотника ДЖЕФФА и файлы сценариев для сборки роликов. На Railway эти папки не заданы.
+HUNTER_DIR = get_env_any("HUNTER_DIR")
+HUNTER_TOPICS_PER_DAY = int(get_env_any("HUNTER_TOPICS_PER_DAY", default="3"))
+FACTORY_DATA_DIR = get_env_any("FACTORY_DATA_DIR")
+FACTORY_OUT_DIR = get_env_any("FACTORY_OUT_DIR")
 TARGET_CHANNEL = get_env_any("TARGET_CHANNEL", "CHANNEL_ID", default="@sekret_bazi")
 ALLOWED_USER_ID = get_env_any("ADMIN_CHAT_ID", "ALLOWED_USER_ID", "ADMIN_ID")
+if not ALLOWED_USER_ID:
+    _ids = re.findall(r"\d+", get_env_any("ALLOWED_CHAT_IDS"))
+    ALLOWED_USER_ID = _ids[0] if _ids else ""
 
 MODEL_NAME = "gemini-3.5-flash-lite"
 
@@ -483,6 +504,139 @@ async def send_keywords_file(chat_id: int, label: str, topic: str, picks: list[d
     )
 
 
+# ---------------------------------------------------------------- темы от Охотника ДЖЕФФА
+def _data_path(name: str) -> str:
+    os.makedirs(FACTORY_DATA_DIR, exist_ok=True)
+    return os.path.join(FACTORY_DATA_DIR, name)
+
+
+def _read_json_file(path: str, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def _write_json_file(path: str, obj) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def _fmt_int(n) -> str:
+    try:
+        return f"{int(n):,}".replace(",", " ")
+    except Exception:
+        return "?"
+
+
+def hunter_topics(limit: int) -> list[dict]:
+    """Залетевшие ролики из сегодняшнего отчёта Охотника (просмотров ≥ 3 × подписчиков), ещё не взятые заводом."""
+    if not HUNTER_DIR or not FACTORY_DATA_DIR or limit <= 0:
+        return []
+    today = datetime.now(HCM_TZ).date().isoformat()
+    report = _read_json_file(os.path.join(HUNTER_DIR, f"{today}.json"), None)
+    if not report:
+        return []
+    directions = {}
+    for h in report.get("hashtags") or []:
+        m = re.match(r"#(\S+)\s*\((PRO|AI)\b", str(h))
+        if m:
+            directions[m.group(1).lower()] = "ИИ_Технологии" if m.group(2) == "AI" else "Метафизика"
+    done = set(_read_json_file(_data_path("hunter_done.json"), []))
+    out = []
+    for it in report.get("top") or []:
+        url = str(it.get("url") or "")
+        if not url or url in done:
+            continue
+        tag = str(it.get("tag") or "").lower()
+        direction = directions.get(tag, "Метафизика")
+        age = it.get("age_h")
+        stats = f"{_fmt_int(it.get('views'))} просмотров" + (f" за {int(round(age))} ч" if age is not None else "")
+        if it.get("followers") is not None:
+            stats += f" при {_fmt_int(it.get('followers'))} подписчиках"
+        title = re.sub(r"\s+", " ", str(it.get("title") or "")).strip() or "без подписи"
+        topic = (f"Залетевший ролик ({it.get('platform', '')}, автор {it.get('author') or '?'}"
+                 f"{', #' + tag if tag else ''}): «{title[:200]}». {stats}. "
+                 f"Сделай свою версию этой идеи под направление «{direction}», не копируя ролик.")
+        out.append({"status": "ok", "id": f"HT-{today[5:7]}{today[8:10]}-{len(out) + 1}", "source": "hunter",
+                    "url": url, "direction": direction, "topic": topic,
+                    "metrics": f"Охотник ДЖЕФФА | {it.get('platform', '')} | {stats} | {url}"})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def mark_hunter_done(url: str) -> None:
+    if not url or not FACTORY_DATA_DIR:
+        return
+    path = _data_path("hunter_done.json")
+    done = _read_json_file(path, [])
+    if url not in done:
+        done.append(url)
+    _write_json_file(path, done[-2000:])
+
+
+def _scenes(script: str) -> list[dict]:
+    """Строки таблицы сценария → сцены для сборки ролика."""
+    scenes = []
+    for line in script.splitlines():
+        line = line.strip()
+        if not line.startswith("|") or re.match(r"^\|[\s:|-]+\|?$", line):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) < 4 or cells[0].lower().startswith(("тайминг", "секунд", "время")):
+            continue
+        if len(cells) >= 5:
+            timing, block, voice, screen, visual = cells[:5]
+        else:
+            timing, voice, screen, visual = cells[:4]
+            block = ""
+        scenes.append({"time": timing, "block": block, "voice": voice, "screen_text": screen, "visual": visual})
+    return scenes
+
+
+def save_scenario_files(item: dict, row_id: str, variants: list[str], carousel: str, picks: list) -> str:
+    """Файл для сборки готовых роликов на сервере: FACTORY_OUT_DIR/ГГГГ-ММ-ДД/<номер>.json."""
+    if not FACTORY_OUT_DIR:
+        return ""
+    day = datetime.now(HCM_TZ).date().isoformat()
+    folder = os.path.join(FACTORY_OUT_DIR, day)
+    os.makedirs(folder, exist_ok=True)
+    name = re.sub(r"[^A-Za-z0-9_-]", "_", row_id if str(row_id).startswith("SH-") else item.get("id", "topic"))
+    data = {
+        "format": "content-factory/1",
+        "id": name, "date": day, "created": datetime.now(HCM_TZ).strftime("%Y-%m-%d %H:%M"),
+        "source": item.get("source", "radar"), "source_id": item.get("id", ""), "source_url": item.get("url", ""),
+        "sheet_row": row_id if str(row_id).startswith("SH-") else "",
+        "direction": item.get("direction", ""), "topic": item.get("topic", ""),
+        "faceless": True, "brand_colors": ["золотой", "бирюзовый"], "cta": "Подпишитесь на @sekret_bazi",
+        "variants": [
+            {"n": n, "text": v, "scenes": _scenes(v),
+             "keywords": (picks[n - 1] if picks and n - 1 < len(picks) else None)}
+            for n, v in enumerate(variants, 1)
+        ],
+        "carousel": carousel,
+        "chosen": None,
+    }
+    path = os.path.join(folder, f"{name}.json")
+    _write_json_file(path, data)
+    return path
+
+
+def mark_scenario_chosen(draft: dict, n: int) -> None:
+    """Отметка в файле сценария, какой вариант Светлана взяла в продакшн."""
+    path = draft.get("json_path")
+    if not path:
+        return
+    data = _read_json_file(path, None)
+    if data:
+        data["chosen"] = n
+        _write_json_file(path, data)
+
+
 # Запасная очередь в памяти бота: если таблица не приняла тему обратно, тема ждёт здесь
 # и берётся первой при следующем запуске. После перезапуска сервиса эта очередь пустеет.
 RETRY_QUEUE: list[dict] = []
@@ -513,13 +667,21 @@ async def return_topic_to_queue(item: dict) -> str:
 
 
 async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -> int:
-    """Забирает новые темы радара: три сценария Reels на выбор, карусель, ключевые слова."""
+    """Забирает новые темы (Охотник ДЖЕФФА на сервере, затем радар): три сценария Reels на выбор, карусель, ключевые слова."""
     done = 0
     LAST_RUN["overloaded"] = False
+    hunter_queue = hunter_topics(min(HUNTER_TOPICS_PER_DAY, max(0, limit)))
     for _ in range(max(0, limit)):
-        item = await next_radar_item()
+        if RETRY_QUEUE:
+            item = RETRY_QUEUE.pop(0)
+        elif hunter_queue:
+            item = hunter_queue.pop(0)
+        else:
+            item = await sheet_call({"action": "pull_radar"})
         if item.get("status") != "ok":
             break
+        if item.get("source") == "hunter":
+            mark_hunter_done(item.get("url", ""))
         rd_id = item.get("id", "")
         topic = item.get("topic", "")
         metrics = item.get("metrics", "")
@@ -553,21 +715,27 @@ async def process_radar_inbox(chat_id: int, limit: int = RADAR_TOPICS_PER_DAY) -
             continue
         row_id = await save_to_gsheet(
             topic, raw, status="На согласовании",
-            idea_source=f"VIRAL RADAR {rd_id}", direction=direction,
+            idea_source=(f"Охотник ДЖЕФФА {item.get('url', '')}"[:120] if item.get("source") == "hunter" else f"VIRAL RADAR {rd_id}"),
+            direction=direction,
         )
         await bot.send_message(
             chat_id,
-            f"📥 Тема из радара {rd_id} (строка в таблице: {row_id})\n{topic[:500]}\n\n{metrics[:300]}\n\n"
+            f"📥 {'Тема от Охотника' if item.get('source') == 'hunter' else 'Тема из радара'} {rd_id} (строка в таблице: {row_id})\n{topic[:500]}\n\n{metrics[:300]}\n\n"
             f"Ниже три сценария Reels на выбор, карусель для Instagram и ключевые слова.",
             disable_web_page_preview=True,
         )
         picks = await pick_keywords_for_scripts(direction, variants, topic)
+        try:
+            json_path = save_scenario_files({**item, "topic": topic, "direction": direction}, row_id, variants, carousel, picks)
+        except Exception as e:
+            logger.error(f"Файл сценария не записан: {e}")
+            json_path = ""
         for n, variant in enumerate(variants, 1):
             draft_id = str(random.randint(100000, 999999))
             pick = picks[n - 1] if n - 1 < len(picks) else None
             DRAFTS[draft_id] = {"topic": topic, "script": variant, "row_id": row_id,
                                 "carousel": carousel, "rd_id": rd_id, "direction": direction,
-                                "keywords": pick}
+                                "keywords": pick, "json_path": json_path, "variant_n": n}
             kw = format_keywords(pick)
             parts = _chunks(f"🎬 Сценарий {n} из {len(variants)}:\n\n{variant}" + (f"\n\n{kw}" if kw else ""))
             for i, part in enumerate(parts):
@@ -783,6 +951,10 @@ async def cb_production(callback: types.CallbackQuery):
         await callback.answer("Черновик не найден, создайте сценарий заново.", show_alert=True)
         return
 
+    try:
+        mark_scenario_chosen(draft, int(draft.get("variant_n") or 0))
+    except Exception as e:
+        logger.warning(f"Отметка выбора в файле сценария: {e}")
     await callback.answer("Запускаю продакшн...")
     status_msg = await callback.message.answer(
         "⚙️ Готовлю текст озвучки, видеопромпты, пост для канала и уникальную обложку 9:16..."
