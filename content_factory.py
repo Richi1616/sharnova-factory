@@ -782,8 +782,9 @@ AUTOPILOT_RETRY_MINUTES = 30   # пауза между повторами, ми�
 
 
 async def radar_autopilot():
-    if not ALLOWED_USER_ID or not GSHEET_URL:
-        logger.info("Автопилот радара выключен: нет ADMIN_CHAT_ID или адреса таблицы")
+    # на сервере темы приходят от Охотника, таблица не обязательна
+    if not ALLOWED_USER_ID or not (GSHEET_URL or (HUNTER_DIR and os.path.isdir(HUNTER_DIR))):
+        logger.info("Автопилот выключен: нет ADMIN_CHAT_ID или источника тем (таблицы/Охотника)")
         return
     chat_id = int(ALLOWED_USER_ID)
     while True:
@@ -800,7 +801,7 @@ async def radar_autopilot():
                 await asyncio.sleep(AUTOPILOT_RETRY_MINUTES * 60)
                 count += await process_radar_inbox(chat_id, limit=RADAR_TOPICS_PER_DAY - count)
             if count == 0 and not LAST_RUN["overloaded"]:
-                await bot.send_message(chat_id, "📭 Новых тем от радара сегодня нет.")
+                await bot.send_message(chat_id, "📭 Новых тем сегодня нет.")
         except Exception as e:
             logger.error(f"Ошибка автопилота радара: {e}")
 
