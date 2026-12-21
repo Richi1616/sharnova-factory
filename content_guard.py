@@ -82,12 +82,57 @@ def _keep_case(src: str, dst: str) -> str:
     return dst
 
 
+# «деньги» — только множественное число, «благополучие» — единственное: правим соседние слова
+_PRON = {"ваши": "ваше", "наши": "наше", "мои": "моё", "твои": "твоё", "свои": "своё", "эти": "это",
+         "все": "всё", "те": "то", "их": "их", "какие": "какое", "такие": "такое", "большие": "большое"}
+# глаголы без дополнения, которые встречаются перед подлежащим: «куда ушли деньги»
+_PAST_BEFORE = {"ушли", "пришли", "утекли", "пропали", "исчезли", "были", "появились", "закончились",
+                "кончились", "уходили", "приходили"}
+_VERB_SPECIAL = {"идут": "идёт", "придут": "придёт", "уйдут": "уйдёт", "будут": "будет", "текут": "течёт",
+                 "утекут": "утечёт", "потекут": "потечёт", "могут": "может", "хотят": "хочет", "живут": "живёт"}
+_VERB_SUFFIX = [("ются", "ется"), ("ятся", "ится"), ("атся", "ится"), ("лись", "лось"), ("ают", "ает"),
+                ("яют", "яет"), ("уют", "ует"), ("еют", "еет"), ("ят", "ит"), ("ат", "ит"), ("ут", "ет"),
+                ("ют", "ет"), ("ли", "ло")]
+
+
+def _agree_verb(w: str) -> str:
+    low = w.lower()
+    if low in _VERB_SPECIAL:
+        return _keep_case(w, _VERB_SPECIAL[low])
+    if len(low) < 4:
+        return w
+    for a, b in _VERB_SUFFIX:
+        if low.endswith(a):
+            return _keep_case(w, low[: -len(a)] + b) if w[:1].isupper() or w.islower() else w
+    return w
+
+
+def _money_nominative(m) -> str:
+    before, sp1, sp2, neg, after = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
+    core = re.search(r"деньги", m.group(0), flags=re.I).group(0)
+    out = ""
+    if before:
+        low = before.lower()
+        if low in _PRON:
+            before = _keep_case(before, _PRON[low])
+        elif low in _PAST_BEFORE:
+            before = _keep_case(before, low[:-4] + "лось" if low.endswith("лись") else low[:-2] + "ло")
+        elif low.endswith("ые") and len(low) > 4:
+            before = _keep_case(before, low[:-2] + "ое")
+        out += before + sp1
+    out += _keep_case(core, "благополучие")
+    if after:
+        out += sp2 + (neg or "") + _agree_verb(after)
+    return out
+
+
 def replace_money(text: str) -> str:
     """Бренд-правило: «деньги» → «благополучие», «денежный» → «финансовый» (с сохранением регистра)."""
     if not text:
         return text
     for rx, fn in _MONEY_SPECIAL:
         text = re.sub(rx, lambda m, f=fn: _keep_case(m.group(0), f(m).lower()), text, flags=re.I)
+    text = re.sub(r"(?:\b(\w+)(\s+))?\bденьги\b(?:(\s+)(не\s+)?([а-яё]+))?", _money_nominative, text, flags=re.I)
     text = re.sub(r"\b(деньги|денег|деньгами|деньгам|деньгах|деньгу)\b",
                   lambda m: _keep_case(m.group(0), _MONEY_FORMS[m.group(0).lower()]), text, flags=re.I)
     text = re.sub(r"\bденежн(\w*)", lambda m: _keep_case(m.group(0), "финансов" + m.group(1).lower()), text, flags=re.I)
